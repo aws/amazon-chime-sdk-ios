@@ -7,567 +7,318 @@
 //
 
 import AmazonChimeSDK
+import AVFoundation
 import UIKit
 
-class VideoModel: NSObject {
-    private let remoteVideoTileCountPerPage = 6
+/// The local camera pipeline, shared by the device-check preview and the meeting:
+/// `DefaultCameraCaptureSource` -> [background blur / replacement processor] -> preview + SDK.
+final class VideoModel: NSObject {
+    enum CameraProblem: Equatable {
+        case accessOff, inUse, notFound, failed
+    }
 
-    private var currentRemoteVideoPageIndex = 0
+    let camera: DefaultCameraCaptureSource
+    private let logger: Logger
+    private let cameraQueue = DispatchQueue(label: "com.amazonaws.chime.demo.camera")
+    private lazy var blurProcessor = BackgroundBlurVideoFrameProcessor(
+        backgroundBlurConfiguration: BackgroundBlurConfiguration(logger: ConsoleLogger(name: "BackgroundBlurProcessor"),
+                                                                 blurStrength: .medium))
+    private var replacementProcessor: BackgroundReplacementVideoFrameProcessor?
+    private var activeProcessor: VideoSource?
+    private weak var previewView: DefaultVideoRenderView?
+    private weak var sendingFacade: AudioVideoFacade?
+    private var sendConfig = LocalVideoConfiguration()
 
-    private var selfVideoTileState: VideoTileState?
-    private var remoteVideoTileStates: [(Int, VideoTileState)] = []
-    private var userPausedVideoTileIds: Set<Int> = Set()
-    private var remoteVideoSourceConfigurations: Dictionary<RemoteVideoSource, VideoSubscriptionConfiguration> = Dictionary()
-    private var contentShareRemoteVideoSourceConfigurations: Dictionary<RemoteVideoSource, VideoSubscriptionConfiguration> = Dictionary()
-    let audioVideoFacade: AudioVideoFacade
-    let customSource: DefaultCameraCaptureSource
+    private(set) var isCameraRunning = false
+    private(set) var isSending = false
+    private(set) var effect = "none"
+    var onProblem: ((CameraProblem?) -> Void)?
 
-    var videoUpdatedHandler: (() -> Void)?
-    var videoSubscriptionUpdatedHandler: (() -> Void)?
-    var localVideoUpdatedHandler: (() -> Void)?
-    let logger = ConsoleLogger(name: "VideoModel")
+    static var backgroundEffectsAvailable: Bool { BackgroundFilterProcessor.isAvailable() }
 
-    private let backgroundBlurProcessor: BackgroundBlurVideoFrameProcessor
-    private var backgroundReplacementProcessor: BackgroundReplacementVideoFrameProcessor
-    private var backgroundImage: UIImage?
-
-    private var videoSourcesToBeSubscribed: Dictionary<RemoteVideoSource, VideoSubscriptionConfiguration> = Dictionary()
-    private var videoSourcesToBeUnsubscribed: Set<RemoteVideoSource> = Set()
-    
-    var cameraSendIsAvailable: Bool = false
-
-    var pendingRemoteVideoSourceConfigurations: Dictionary<RemoteVideoSource, VideoSubscriptionConfiguration> = Dictionary()
-
-    init(audioVideoFacade: AudioVideoFacade, eventAnalyticsController: EventAnalyticsController) {
-        self.audioVideoFacade = audioVideoFacade
-        self.customSource = DefaultCameraCaptureSource(logger: ConsoleLogger(name: "CustomCameraSource"))
-        self.customSource.setEventAnalyticsController(eventAnalyticsController: eventAnalyticsController)
-
-        // Create the background replacement image.
-        let rect = CGRect(x: 0,
-                          y: 0,
-                          width: self.customSource.format.width,
-                          height: self.customSource.format.height)
-        UIGraphicsBeginImageContextWithOptions(CGSize(width: self.customSource.format.width,
-                                                      height: self.customSource.format.height),
-                                               false, 0)
-        UIColor.blue.setFill()
-        UIRectFill(rect)
-        let backgroundReplacementImage: UIImage = UIGraphicsGetImageFromCurrentImageContext()!
-        UIGraphicsEndImageContext()
-
-        let backgroundReplacementConfigurations = BackgroundReplacementConfiguration(logger: ConsoleLogger(name: "BackgroundReplacementProcessor"),
-                                                                                     backgroundReplacementImage: backgroundReplacementImage)
-        self.backgroundReplacementProcessor = BackgroundReplacementVideoFrameProcessor(backgroundReplacementConfiguration: backgroundReplacementConfigurations)
-
-        let backgroundBlurConfigurations = BackgroundBlurConfiguration(logger: ConsoleLogger(name: "BackgroundBlurProcessor"),
-                                                                       blurStrength: BackgroundBlurStrength.low)
-        self.backgroundBlurProcessor = BackgroundBlurVideoFrameProcessor(backgroundBlurConfiguration: backgroundBlurConfigurations)
-
+    init(eventAnalyticsController: EventAnalyticsController, logger: Logger) {
+        self.logger = logger
+        camera = DefaultCameraCaptureSource(logger: ConsoleLogger(name: "DemoCameraSource"))
+        camera.setEventAnalyticsController(eventAnalyticsController: eventAnalyticsController)
         super.init()
+        camera.addCaptureSourceObserver(observer: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(sessionInterrupted(_:)),
+                                               name: .AVCaptureSessionWasInterrupted, object: nil)
     }
 
-    var localVideoMaxBitRateKbps: UInt32 = 0
-
-    var videoTileCount: Int {
-        return remoteVideoCountInCurrentPage + 1
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
-    var canGoToPrevRemoteVideoPage: Bool {
-        return currentRemoteVideoPageIndex > 0
+    // MARK: Devices
+
+    var cameras: [MediaDevice] { MediaDevice.listVideoDevices() }
+    var currentCamera: MediaDevice? { camera.device }
+    var isFrontCamera: Bool { camera.device?.type == .videoFrontCamera }
+
+    func selectCamera(_ device: MediaDevice) {
+        cameraQueue.async { self.camera.device = device } // restarts the session if running
+        DispatchQueue.main.async { self.updatePreviewMirror() }
     }
 
-    var canGoToNextRemoteVideoPage: Bool {
-        let maxRemoteVideoPageIndex = Int(ceil(Double(currentRemoteVideoCount) / Double(remoteVideoTileCountPerPage))) - 1
-        return currentRemoteVideoPageIndex < maxRemoteVideoPageIndex
-    }
-
-    var isLocalVideoActive = false {
-        willSet(isLocalVideoActive) {
-            if isLocalVideoActive {
-                customSource.start()
-                startLocalVideo()
-            } else {
-                customSource.stop()
-                stopLocalVideo()
-            }
+    static func label(of device: MediaDevice) -> String {
+        switch device.type {
+        case .videoFrontCamera: return Str.frontCamera
+        case .videoBackCamera: return Str.backCamera
+        default: return device.label
         }
     }
 
-    var isEnded = false {
-        didSet(isEnded) {
-            if isEnded {
-                for tile in remoteVideoTileStates {
-                    audioVideoFacade.unbindVideoView(tileId: tile.0)
-                }
-                if isLocalVideoActive, let selfTile = selfVideoTileState {
-                    audioVideoFacade.unbindVideoView(tileId: selfTile.tileId)
-                }
+    // MARK: Camera on / off
 
-                if isUsingExternalVideoSource {
-                    self.customSource.removeVideoSink(sink: self.coreImageVideoProcessor)
-                    self.customSource.removeVideoSink(sink: self.backgroundBlurProcessor)
-                    self.customSource.removeVideoSink(sink: self.backgroundReplacementProcessor)
-                    if isUsingMetalVideoProcessor, let metalProcessor = self.metalVideoProcessor {
-                        self.customSource.removeVideoSink(sink: metalProcessor)
-                    }
-                }
-
-                isLocalVideoActive = false
-
-                audioVideoFacade.stopRemoteVideo()
-                customSource.torchEnabled = false
-            }
-        }
-    }
-
-    var isFrontCameraActive: Bool {
-        // See comments above isUsingExternalVideoSource
-        if let internalCamera = audioVideoFacade.getActiveCamera() {
-            return internalCamera.type == .videoFrontCamera
-        }
-        if let activeCamera = customSource.device {
-            return activeCamera.type == .videoFrontCamera
-        }
-        return false
-    }
-
-    // To facilitate demoing and testing both use cases, we account for both our external
-    // camera and the camera managed by the facade. Actual applications should
-    // only use one or the other
-    var isUsingExternalVideoSource = true {
-        didSet {
-            if isLocalVideoActive {
-                startLocalVideo()
-            }
-        }
-    }
-
-    private let coreImageVideoProcessor = CoreImageVideoProcessor()
-    var isUsingCoreImageVideoProcessor = false {
-        didSet {
-            if isLocalVideoActive {
-                startLocalVideo()
-            }
-        }
-    }
-
-    // See comments in MetalVideoProcessor
-    private let metalVideoProcessor = MetalVideoProcessor()
-    var isUsingMetalVideoProcessor = false {
-        didSet {
-            if isLocalVideoActive {
-                startLocalVideo()
-            }
-        }
-    }
-
-    var isUsingBackgroundBlur = false {
-        didSet {
-            if isLocalVideoActive{
-                startLocalVideo()
-            }
-        }
-    }
-
-    var isUsingBackgroundReplacement = false {
-        didSet {
-            if isLocalVideoActive {
-                startLocalVideo()
-            }
-        }
-    }
-
-    private var currentRemoteVideoCount: Int {
-        return remoteVideoTileStates.count
-    }
-
-    private var remoteVideoStatesInCurrentPage: [(Int, VideoTileState)] {
-        let remoteVideoStartIndex = currentRemoteVideoPageIndex * remoteVideoTileCountPerPage
-        let remoteVideoEndIndex = min(currentRemoteVideoCount, remoteVideoStartIndex + remoteVideoTileCountPerPage) - 1
-
-        if remoteVideoEndIndex < remoteVideoStartIndex {
-            return []
-        }
-        return Array(remoteVideoTileStates[remoteVideoStartIndex ... remoteVideoEndIndex])
-    }
-
-    private var remoteVideoStatesNotInCurrentPage: [(Int, VideoTileState)] {
-        let remoteVideoAttendeeIdsInCurrentPage = Set(remoteVideoStatesInCurrentPage.map { $0.1.attendeeId })
-        return remoteVideoTileStates.filter { !remoteVideoAttendeeIdsInCurrentPage.contains($0.1.attendeeId) }
-    }
-
-    private var remoteVideoCountInCurrentPage: Int {
-        return remoteVideoStatesInCurrentPage.count
-    }
-
-    private func startLocalVideo() {
-        MeetingModule.shared().requestVideoPermission { success in
-            if success {
-                // See comments above isUsingExternalVideoSource
-                if self.isUsingExternalVideoSource {
-                    var customVideoSource: VideoSource = self.customSource
-                    customVideoSource.removeVideoSink(sink: self.coreImageVideoProcessor)
-                    customVideoSource.removeVideoSink(sink: self.backgroundBlurProcessor)
-                    customVideoSource.removeVideoSink(sink: self.backgroundReplacementProcessor)
-                    if let metalVideoProcessor = self.metalVideoProcessor {
-                        customVideoSource.removeVideoSink(sink: metalVideoProcessor)
-                    }
-
-                    if self.isUsingCoreImageVideoProcessor {
-                        customVideoSource.addVideoSink(sink: self.coreImageVideoProcessor)
-                        customVideoSource = self.coreImageVideoProcessor
-                    } else if self.isUsingMetalVideoProcessor, let metalVideoProcessor = self.metalVideoProcessor {
-                        customVideoSource.addVideoSink(sink: metalVideoProcessor)
-                        customVideoSource = metalVideoProcessor
-                    } else if self.isUsingBackgroundBlur {
-                        customVideoSource.addVideoSink(sink: self.backgroundBlurProcessor)
-                        customVideoSource = self.backgroundBlurProcessor
-                    } else if self.isUsingBackgroundReplacement {
-                        customVideoSource.addVideoSink(sink: self.backgroundReplacementProcessor)
-                        customVideoSource = self.backgroundReplacementProcessor
-                    }
-                    // customers could set simulcast here
-                    let config = LocalVideoConfiguration(maxBitRateKbps: self.localVideoMaxBitRateKbps)
-                    self.audioVideoFacade.startLocalVideo(source: customVideoSource,
-                                                          config: config)
-                } else {
-                    do {
-                        try self.audioVideoFacade.startLocalVideo()
-                    } catch {
-                        self.logger.error(msg: "Error starting local video: \(error.localizedDescription)")
-                    }
-                }
-            }
-        }
-    }
-
-    private func stopLocalVideo() {
-        audioVideoFacade.stopLocalVideo()
-        // See comments above isUsingExternalVideoSource
-        if isUsingExternalVideoSource {
-            customSource.stop()
-        }
-    }
-
-    private func moveVideoSourceFromPendingToNormalByAttendeeId(attendeeId: String) {
-        let pendingAttendeeKeyMap = pendingRemoteVideoSourceConfigurations.keys.reduce(into: [String: RemoteVideoSource]()) {
-            $0[$1.attendeeId] = $1
-        }
-
-        if let source = pendingAttendeeKeyMap[attendeeId] {
-            if pendingRemoteVideoSourceConfigurations[source] != nil {
-                remoteVideoSourceConfigurations[source] = pendingRemoteVideoSourceConfigurations[source]
-                pendingRemoteVideoSourceConfigurations.removeValue(forKey: source)
-            }
-        }
-    }
-
-    private func isAttendeeIdContentShare(attendeeId: String) -> Bool {
-        return DefaultModality(id: attendeeId).isOfType(type: .content)
-    }
-
-    private func addVideoSourcesToBeSubscribed (toBeAddedOrUpdated: Dictionary<RemoteVideoSource, VideoSubscriptionConfiguration>) {
-        for (source, config) in toBeAddedOrUpdated {
-            videoSourcesToBeSubscribed[source] = config
-            videoSourcesToBeUnsubscribed.remove(source)
-        }
-    }
-
-    private func addVideoSourcesToBeUnsubscribed (toBeRemoved: Array<RemoteVideoSource>) {
-        for source in toBeRemoved {
-            videoSourcesToBeSubscribed.removeValue(forKey: source)
-            videoSourcesToBeUnsubscribed.insert(source)
-        }
-    }
-
-    func promoteToPrimaryMeeting(credentials: MeetingSessionCredentials, observer: PrimaryMeetingPromotionObserver) {
-        audioVideoFacade.promoteToPrimaryMeeting(credentials: credentials, observer: observer)
-    }
-
-    func demoteFromPrimaryMeeting() {
-        audioVideoFacade.demoteFromPrimaryMeeting()
-    }
-
-    func isRemoteVideoDisplaying(tileId: Int) -> Bool {
-        return remoteVideoStatesInCurrentPage.contains(where: { $0.0 == tileId })
-    }
-
-    func updateRemoteVideoStatesBasedOnActiveSpeakers(activeSpeakers: [AttendeeInfo], inVideoMode: Bool = false) {
-        let activeSpeakerIds = Set(activeSpeakers.map { $0.attendeeId })
-        var videoTilesOrderUpdated = false
-
-        // Cast to NSArray to make sure the sorting implementation is stable
-        remoteVideoTileStates = (remoteVideoTileStates as NSArray).sortedArray(options: .stable,
-                                                                               usingComparator: { (lhs, rhs) -> ComparisonResult in
-            let lhsIsActiveSpeaker = activeSpeakerIds.contains((lhs as? (Int, VideoTileState))?.1.attendeeId ?? "")
-            let rhsIsActiveSpeaker = activeSpeakerIds.contains((rhs as? (Int, VideoTileState))?.1.attendeeId ?? "")
-
-            if lhsIsActiveSpeaker == rhsIsActiveSpeaker {
-                return ComparisonResult.orderedSame
-            } else if lhsIsActiveSpeaker && !rhsIsActiveSpeaker {
-                return ComparisonResult.orderedAscending
-            } else {
-                videoTilesOrderUpdated = true
-                return ComparisonResult.orderedDescending
-            }
-        }) as? [(Int, VideoTileState)] ?? []
-        for remoteVideoTileState in remoteVideoStatesNotInCurrentPage {
-            audioVideoFacade.pauseRemoteVideoTile(tileId: remoteVideoTileState.0)
-        }
-        if videoTilesOrderUpdated && inVideoMode {
-            videoSubscriptionUpdatedHandler?()
-            updateVideoSourceSubscription()
-        }
-    }
-
-    func setSelfVideoTileState(_ videoTileState: VideoTileState?) {
-        selfVideoTileState = videoTileState
-    }
-
-    func addRemoteVideoTileState(_ videoTileState: VideoTileState, completion: @escaping () -> Void) {
-        remoteVideoTileStates.append((videoTileState.tileId, videoTileState))
-        moveVideoSourceFromPendingToNormalByAttendeeId(attendeeId: videoTileState.attendeeId)
-        completion()
-    }
-
-    func removeRemoteVideoTileState(_ videoTileState: VideoTileState, completion: @escaping (Bool) -> Void) {
-        if let index = remoteVideoTileStates.firstIndex(where: { $0.0 == videoTileState.tileId }) {
-            remoteVideoTileStates.remove(at: index)
-            completion(true)
-        } else {
-            completion(false)
-        }
-    }
-
-    func updateRemoteVideoTileState(_ videoTileState: VideoTileState) {
-        if let index = remoteVideoTileStates.firstIndex(where: { $0.0 == videoTileState.tileId }) {
-            remoteVideoTileStates[index] = (videoTileState.tileId, videoTileState)
-            videoUpdatedHandler?()
-        }
-    }
-
-    func getPreviousRemoteVideoPage() {
-        let removedList: [RemoteVideoSource] = getRemoteVideoSubscriptionsFromRemoteVideoTileStates(remoteVideoTileStates: remoteVideoStatesInCurrentPage)
-        addVideoSourcesToBeUnsubscribed(toBeRemoved: removedList)
-        currentRemoteVideoPageIndex -= 1
-    }
-
-    func getNextRemoteVideoPage() {
-        let removedList: [RemoteVideoSource] = getRemoteVideoSubscriptionsFromRemoteVideoTileStates(remoteVideoTileStates: remoteVideoStatesInCurrentPage)
-        addVideoSourcesToBeUnsubscribed(toBeRemoved: removedList)
-        currentRemoteVideoPageIndex += 1
-    }
-
-    func revalidateRemoteVideoPageIndex() {
-        while canGoToPrevRemoteVideoPage, remoteVideoCountInCurrentPage == 0 {
-            getPreviousRemoteVideoPage()
-        }
-    }
-
-    func resumeAllRemoteVideosInCurrentPageExceptUserPausedVideos() {
-        for remoteVideoTileState in remoteVideoStatesInCurrentPage {
-            if !userPausedVideoTileIds.contains(remoteVideoTileState.0) {
-                audioVideoFacade.resumeRemoteVideoTile(tileId: remoteVideoTileState.0)
-            }
-        }
-    }
-    
-    func updateAllRemoteVideosInCurrentPageExceptUserPausedVideos() {
-        var updatedSources:[RemoteVideoSource: VideoSubscriptionConfiguration] = [:]
-        let attendeeKeyMap = remoteVideoSourceConfigurations.keys.reduce(into: [String: RemoteVideoSource]()) {
-            $0[$1.attendeeId] = $1
-        }
-        
-        let attendeeIds = Set(remoteVideoSourceConfigurations.keys.map { $0.attendeeId })
-        for remoteVideoTileState in remoteVideoStatesInCurrentPage{
-                let attendeeId = String(remoteVideoTileState.1.attendeeId)
-            if attendeeIds.contains(attendeeId), let key = attendeeKeyMap[attendeeId]{
-                updatedSources[key] = remoteVideoSourceConfigurations[key]
-            }
-        }
-
-        var videoCount:Int = remoteVideoCountInCurrentPage
-        if videoCount < remoteVideoTileCountPerPage {
-            for (source, _) in pendingRemoteVideoSourceConfigurations {
-                updatedSources[source] = pendingRemoteVideoSourceConfigurations[source]
-                videoCount += 1
-                if videoCount == remoteVideoTileCountPerPage {
-                    break
-                }
-            }
-        }
-
-        addVideoSourcesToBeSubscribed(toBeAddedOrUpdated: updatedSources)
-    }
-    
-    func addContentShareVideoSource() {
-        addVideoSourcesToBeSubscribed(toBeAddedOrUpdated: contentShareRemoteVideoSourceConfigurations)
-    }
-
-    func removeContentShareVideoSources() {
-        addVideoSourcesToBeUnsubscribed(toBeRemoved: Array(contentShareRemoteVideoSourceConfigurations.keys))
-    }
-
-    func removeNonContentShareVideoSources() {
-        addVideoSourcesToBeUnsubscribed(toBeRemoved: Array(remoteVideoSourceConfigurations.keys))
-    }
-
-    func pauseAllRemoteVideos() {
-        for remoteVideoTileState in remoteVideoTileStates {
-            audioVideoFacade.pauseRemoteVideoTile(tileId: remoteVideoTileState.0)
-        }
-    }
-
-    func unsubscribeAllRemoteVideos() {
-        addVideoSourcesToBeUnsubscribed(toBeRemoved: Array(contentShareRemoteVideoSourceConfigurations.keys))
-        addVideoSourcesToBeUnsubscribed(toBeRemoved: Array(remoteVideoSourceConfigurations.keys))
-    }
-
-    func getRemoteVideoSubscriptionsFromRemoteVideoTileStates(remoteVideoTileStates: [(Int, VideoTileState)]) -> [RemoteVideoSource] {
-        var remoteVideoSources: [RemoteVideoSource] = []
-        let attendeeKeyMap = remoteVideoSourceConfigurations.keys.reduce(into: [String: RemoteVideoSource]()) {
-            $0[$1.attendeeId] = $1
-        }
-        let attendeeIds = Set(remoteVideoSourceConfigurations.keys.map { $0.attendeeId })
-        for remoteVideoTileState in remoteVideoTileStates {
-                let attendeeId = String(remoteVideoTileState.1.attendeeId)
-            if attendeeIds.contains(attendeeId), let key = attendeeKeyMap[attendeeId] {
-                remoteVideoSources.append(key)
-            }
-        }
-        return remoteVideoSources
-    }
-
-    func removeRemoteVideosNotInCurrentPage() {
-        removeContentShareVideoSources()
-        let remoteVideoSourcesNotInCurrPage: [RemoteVideoSource] = getRemoteVideoSubscriptionsFromRemoteVideoTileStates(remoteVideoTileStates: remoteVideoStatesNotInCurrentPage)
-        addVideoSourcesToBeUnsubscribed(toBeRemoved: remoteVideoSourcesNotInCurrPage)
-    }
-
-    func getVideoTileState(for indexPath: IndexPath) -> VideoTileState? {
-        if indexPath.item == 0 {
-            return selfVideoTileState
-        }
-        if indexPath.item > remoteVideoTileCountPerPage {
-            return nil
-        }
-        return remoteVideoStatesInCurrentPage[indexPath.item - 1].1
-    }
-
-    func toggleTorch() -> Bool {
-        let desiredState = !customSource.torchEnabled
-        customSource.torchEnabled = desiredState
-        return customSource.torchEnabled == desiredState
-    }
-
-    func removeVideoSource(source: RemoteVideoSource) {
-        remoteVideoSourceConfigurations.removeValue(forKey: source)
-        pendingRemoteVideoSourceConfigurations.removeValue(forKey: source)
-        contentShareRemoteVideoSourceConfigurations.removeValue(forKey: source)
-    }
-
-    func addVideoSource(source: RemoteVideoSource, config: VideoSubscriptionConfiguration) {
-        if isAttendeeIdContentShare(attendeeId: source.attendeeId) {
-            contentShareRemoteVideoSourceConfigurations[source] = config
-        } else {
-            if remoteVideoSourceConfigurations[source] == nil {
-                pendingRemoteVideoSourceConfigurations[source] = config
-            } else {
-                remoteVideoSourceConfigurations[source] = config
-            }
-        }
-    }
-
-    func updateVideoSourceSubscription() {
-        if videoSourcesToBeSubscribed.isEmpty && videoSourcesToBeUnsubscribed.isEmpty {
+    /// Starts the camera after checking permission; `completion(false)` on denial or no camera.
+    func startCamera(completion: ((Bool) -> Void)? = nil) {
+        guard camera.device != nil || !cameras.isEmpty else {
+            onProblem?(.notFound)
+            completion?(false)
             return
         }
-        audioVideoFacade.updateVideoSourceSubscriptions(addedOrUpdated: videoSourcesToBeSubscribed, removed: Array(videoSourcesToBeUnsubscribed))
-        videoSourcesToBeSubscribed.removeAll()
-        videoSourcesToBeUnsubscribed.removeAll()
+        Permissions.requestCamera { granted in
+            guard granted else {
+                self.onProblem?(.accessOff)
+                completion?(false)
+                return
+            }
+            self.isCameraRunning = true
+            self.onProblem?(nil)
+            self.cameraQueue.async {
+                self.camera.start()
+                DispatchQueue.main.async { completion?(true) }
+            }
+        }
+    }
+
+    func stopCamera() {
+        isCameraRunning = false
+        cameraQueue.async { self.camera.stop() }
+    }
+
+    // MARK: Preview
+
+    func attachPreview(_ view: DefaultVideoRenderView?) {
+        if let old = previewView {
+            outputSource.removeVideoSink(sink: old)
+            old.resetImage()
+        }
+        previewView = view
+        if let view = view {
+            outputSource.addVideoSink(sink: view)
+        }
+        updatePreviewMirror()
+    }
+
+    /// Mirrors the front camera unless "Mirror my video" is off (the SDK sends unmirrored video).
+    var mirrorSelfView = true {
+        didSet { updatePreviewMirror() }
+    }
+
+    private func updatePreviewMirror() {
+        previewView?.mirror = isFrontCamera && mirrorSelfView
+    }
+
+    // MARK: Background effects
+
+    /// The source the preview and the SDK read: the processor when an effect is on, else the camera.
+    var outputSource: VideoSource { activeProcessor ?? camera }
+
+    /// Applies `backgroundEffect` none / blur / color / image. Returns false when the effect cannot run
+    /// (no ML framework); the caller resets the option and shows `Str.backgroundUnavailable`.
+    @discardableResult
+    func applyBackground(effect newEffect: String, blurStrength: String, colorHex: String) -> Bool {
+        if newEffect != "none" && !VideoModel.backgroundEffectsAvailable {
+            setProcessor(nil)
+            effect = "none"
+            return false
+        }
+        effect = newEffect
+        switch newEffect {
+        case "blur":
+            blurProcessor.setBlurStrength(newBlurStrength: Self.blurStrength(blurStrength))
+            setProcessor(blurProcessor)
+        case "color", "image":
+            let image = newEffect == "image" ? beachImage() : colorImage(colorHex)
+            if let processor = replacementProcessor {
+                processor.setBackgroundImage(newBackgroundReplacementImage: image)
+            } else {
+                replacementProcessor = BackgroundReplacementVideoFrameProcessor(
+                    backgroundReplacementConfiguration: BackgroundReplacementConfiguration(
+                        logger: ConsoleLogger(name: "BackgroundReplacementProcessor"),
+                        backgroundReplacementImage: image))
+            }
+            setProcessor(replacementProcessor)
+        default:
+            setProcessor(nil)
+        }
+        return true
+    }
+
+    static func blurStrength(_ value: String) -> BackgroundBlurStrength {
+        switch value {
+        case "low": return .low
+        case "high": return .high
+        default: return .medium
+        }
+    }
+
+    private func setProcessor(_ processor: VideoSource?) {
+        let oldOutput = outputSource
+        if let preview = previewView {
+            oldOutput.removeVideoSink(sink: preview)
+        }
+        if let old = activeProcessor as? VideoSink {
+            camera.removeVideoSink(sink: old)
+        }
+        activeProcessor = processor
+        if let sink = processor as? VideoSink {
+            camera.addVideoSink(sink: sink)
+        }
+        if let preview = previewView {
+            outputSource.addVideoSink(sink: preview)
+        }
+        if isSending, let facade = sendingFacade {
+            facade.startLocalVideo(source: outputSource, config: sendConfig)
+        }
+    }
+
+    /// The replacement processor does not scale its image, so it is drawn at the frame size, upright for
+    /// the current interface orientation (camera buffers follow it, `DefaultCameraCaptureSource.updateOrientation`).
+    private func frameSize() -> CGSize {
+        let format = camera.format
+        let long = CGFloat(max(format.width, format.height))
+        let short = CGFloat(min(format.width, format.height))
+        let landscape = UIApplication.shared.windows.first?.windowScene?.interfaceOrientation.isLandscape ?? false
+        return landscape ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
+    }
+
+    private func renderer(_ size: CGSize) -> UIGraphicsImageRenderer {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format)
+    }
+
+    private func colorImage(_ hex: String) -> UIImage {
+        let size = frameSize()
+        let color = UIColor(hexString: hex) ?? UIColor(hex: 0x1D4ED8)
+        return renderer(size).image { context in
+            color.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+    }
+
+    /// The JS demo's beach sample (`Assets.xcassets/beach`), cover-cropped to the frame.
+    private func beachImage() -> UIImage {
+        let size = frameSize()
+        guard let beach = UIImage(named: "beach") else { return colorImage("#1d4ed8") }
+        let scale = max(size.width / beach.size.width, size.height / beach.size.height)
+        let drawn = CGSize(width: beach.size.width * scale, height: beach.size.height * scale)
+        let origin = CGPoint(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2)
+        return renderer(size).image { _ in
+            beach.draw(in: CGRect(origin: origin, size: drawn))
+        }
+    }
+
+    // MARK: Sending
+
+    func startSending(_ facade: AudioVideoFacade, maxBitRateKbps: UInt32 = 0) {
+        sendingFacade = facade
+        sendConfig = LocalVideoConfiguration(maxBitRateKbps: maxBitRateKbps)
+        isSending = true
+        facade.startLocalVideo(source: outputSource, config: sendConfig)
+    }
+
+    func stopSending() {
+        isSending = false
+        sendingFacade?.stopLocalVideo()
+    }
+
+    func switchCamera() {
+        cameraQueue.async { self.camera.switchCamera() }
+        DispatchQueue.main.async { self.updatePreviewMirror() }
+    }
+
+    /// Tears the pipeline down when the meeting ends.
+    func teardown() {
+        if isSending { stopSending() }
+        attachPreview(nil)
+        setProcessor(nil)
+        stopCamera()
+        camera.torchEnabled = false
+    }
+
+    @objc private func sessionInterrupted(_ notification: Notification) {
+        guard isCameraRunning,
+              let raw = notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int,
+              let reason = AVCaptureSession.InterruptionReason(rawValue: raw) else {
+            return
+        }
+        if reason == .videoDeviceInUseByAnotherClient {
+            DispatchQueue.main.async { self.onProblem?(.inUse) }
+        }
     }
 }
 
-extension VideoModel: VideoTileCellDelegate {
-    func onTileButtonClicked(tag: Int, selected: Bool) {
-        if tag == 0 {
-            // See comments above MeetingModel::isUsingExternalVideoSource
-            if audioVideoFacade.getActiveCamera() != nil {
-                audioVideoFacade.switchCamera()
-            } else {
-                customSource.switchCamera()
-            }
-        } else {
-            if let tileState = getVideoTileState(for: IndexPath(item: tag, section: 0)), !tileState.isLocalTile {
-                if selected {
-                    userPausedVideoTileIds.insert(tileState.tileId)
-                    audioVideoFacade.pauseRemoteVideoTile(tileId: tileState.tileId)
-                } else {
-                    userPausedVideoTileIds.remove(tileState.tileId)
-                    audioVideoFacade.resumeRemoteVideoTile(tileId: tileState.tileId)
-                }
+extension VideoModel: CaptureSourceObserver {
+    func captureDidStart() {
+        logger.info(msg: "[DEMO] Camera started")
+    }
+
+    func captureDidStop() {
+        logger.info(msg: "[DEMO] Camera stopped")
+    }
+
+    func captureDidFail(error: CaptureSourceError) {
+        logger.error(msg: "[DEMO] Camera failed: \(error.description)")
+        DispatchQueue.main.async {
+            self.isCameraRunning = false
+            self.onProblem?(.failed)
+        }
+    }
+}
+
+/// Microphone / camera permission helpers.
+enum Permissions {
+    static var micStatus: AVAudioSession.RecordPermission { AVAudioSession.sharedInstance().recordPermission }
+    static var cameraStatus: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .video) }
+    static var micDenied: Bool { micStatus == .denied }
+    static var cameraDenied: Bool { cameraStatus == .denied || cameraStatus == .restricted }
+    static var needsPrompt: Bool { micStatus == .undetermined || cameraStatus == .notDetermined }
+
+    static func requestMic(_ completion: @escaping (Bool) -> Void) {
+        switch micStatus {
+        case .granted: completion(true)
+        case .denied: completion(false)
+        default:
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                DispatchQueue.main.async { completion(granted) }
             }
         }
     }
 
-    func onUpdatePriorityButtonClicked(attendeeId: String, priority: VideoPriority) {
-        var updatedSources:[RemoteVideoSource: VideoSubscriptionConfiguration] = [: ]
-        for (source, config) in remoteVideoSourceConfigurations {
-            if attendeeId == source.attendeeId {
-                config.priority = priority
-                updatedSources[source] = config
+    static func requestCamera(_ completion: @escaping (Bool) -> Void) {
+        switch cameraStatus {
+        case .authorized: completion(true)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async { completion(granted) }
             }
-
-        }
-        audioVideoFacade.updateVideoSourceSubscriptions(addedOrUpdated: updatedSources, removed: [])
-    }
-
-    func onVideoFilterButtonClicked(videoFilter: BackgroundFilter, uiView: UIViewController) {
-        switch videoFilter {
-        case .none:
-            if isUsingBackgroundBlur {
-                isUsingBackgroundBlur.toggle()
-                uiView.view.makeToast("Turning background blur off.")
-            } else if isUsingBackgroundReplacement {
-                isUsingBackgroundReplacement.toggle()
-                uiView.view.makeToast("Turning background replacement off.")
-            } else {
-                uiView.view.makeToast("No video filers are on.")
-            }
-        case .blur:
-            if isUsingMetalVideoProcessor ||
-               isUsingCoreImageVideoProcessor ||
-               isUsingBackgroundReplacement {
-                uiView.view.makeToast("Cannot toggle more than one filter at a time.")
-                return
-            }
-            let nextStatus = isUsingBackgroundBlur ? "off" : "on"
-            uiView.view.makeToast("Turning background \(videoFilter.description) \(nextStatus).")
-            isUsingBackgroundBlur.toggle()
-        case .replacement:
-            if isUsingMetalVideoProcessor ||
-               isUsingCoreImageVideoProcessor ||
-               isUsingBackgroundBlur {
-                uiView.view.makeToast("Cannot toggle more than one filter at a time.")
-                return
-            }
-            let nextStatus = isUsingBackgroundReplacement ? "off" : "on"
-            uiView.view.makeToast("Turning background \(videoFilter.description) \(nextStatus).")
-            isUsingBackgroundReplacement.toggle()
-        @unknown default:
-            self.logger.info(msg: "Unknown background filter.")
+        default: completion(false)
         }
     }
-    func onUpdateResolutionButtonClicked(attendeeId: String, resolution: VideoResolution) {
-        var updatedSources:[RemoteVideoSource: VideoSubscriptionConfiguration] = [:]
-        for(source, config) in remoteVideoSourceConfigurations {
-            if attendeeId == source.attendeeId {
-                config.targetResolution = resolution
-                updatedSources[source] = config
-            }
-        }
-        audioVideoFacade.updateVideoSourceSubscriptions(addedOrUpdated: updatedSources, removed: [])
+
+    /// Asks for whichever is undetermined, microphone first.
+    static func requestBoth(_ completion: @escaping () -> Void) {
+        requestMic { _ in requestCamera { _ in completion() } }
     }
 
+    static func openAppSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
 }

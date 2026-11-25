@@ -1,0 +1,293 @@
+//
+//  Strings.swift
+//  AmazonChimeSDKDemo
+//
+//  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+//  SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// Every user-facing string. Copy matches the JS demo (`demos/browser/app/meeting/strings.ts`,
+/// `meeting.html`, `config/schema.ts`) so the web and mobile demos read the same.
+enum Str {
+    // MARK: Join
+    static let joinTitle = "Join a meeting"
+    static let meetingField = "Meeting title or ID"
+    static let meetingPlaceholder = "my-meeting"
+    static let nameField = "Your name"
+    static let namePlaceholder = "Ada"
+    static let mediaRegion = "Media region"
+    static let continueButton = "Continue"
+    static let startMeeting = "Start meeting"
+    static let settings = "Settings"
+    static let connecting = "Connecting"
+    static func meetingExists(_ region: String) -> String { "Meeting in progress · \(region)" }
+    static let meetingNew = "New meeting. It will be created in the region below."
+    static let meetingNotRunning = "This meeting isn't running yet."
+    static func versionTag(_ version: String) -> String { "amazon-chime-sdk-ios@\(version)" }
+
+    // MARK: Permission cards
+    static let allowTitle = "Allow microphone and camera"
+    static let allowBody = "The call needs your microphone and camera. When iOS asks, choose Allow."
+    static let blockedTitle = "Microphone and camera are blocked"
+    static let blockedBody = "The call needs your microphone and camera. Open Settings, allow them for this app, then come back."
+    static let continueWithout = "Continue without them"
+    static let openSettings = "Open Settings"
+
+    // MARK: Failed / left
+    static let couldNotJoin = "Could not join the meeting"
+    static let unableToJoin = "Unable to join meeting"
+    static let unableToJoinBody = "There was an issue joining that meeting. Check your connectivity and try again."
+    static let backToJoin = "Back to join"
+    static func meetingLabel(_ meeting: String) -> String { "Meeting: \(meeting)" }
+    static func errorLabel(_ message: String) -> String { "Error: \(message)" }
+    static func serverError(_ message: String) -> String { "Server error: \(message)" }
+    static let leftMeeting = "You left the meeting"
+    static let meetingHasEnded = "The meeting has ended"
+    static let removedFromMeeting = "You were removed from the meeting"
+    static let disconnectedFromMeeting = "You were disconnected"
+    static let backToStart = "Back to start"
+    static let rejoin = "Rejoin"
+
+    // MARK: Device check
+    static let readyToJoin = "Ready to join?"
+    static func joiningAs(_ meeting: String, _ name: String) -> String { "Joining \(meeting) as \(name)." }
+    static let back = "Back"
+    static let joinNow = "Join now"
+    static let joining = "Joining"
+    static let cameraIsOff = "Camera is off"
+    static let cameraUnavailable = "Camera unavailable"
+    static let joinWithMicOn = "Join with microphone on"
+    static let joinWithMicMuted = "Join with microphone muted"
+    static let joinWithCameraOn = "Join with camera on"
+    static let joinWithCameraOff = "Join with camera off"
+    static let microphoneBlockedLabel = "Microphone unavailable"
+    static let cameraBlockedLabel = "Camera unavailable"
+    static func backgroundToggle(_ effect: String) -> String { "Background effect: \(effect)" }
+    static let microphone = "Microphone"
+    static let speaker = "Speaker"
+    static let camera = "Camera"
+    static let backgroundEffect = "Background effect"
+    static let noiseSuppression = "Suppress background noise"
+    static let noiseSuppressionDescription = "Amazon Voice Focus"
+    static let inputLevel = "Input level"
+    static let testMicrophone = "Test microphone"
+    static let testMicrophoneDescription = "Records 3 seconds and plays them back"
+    static func micTestRecording(_ seconds: Int) -> String { "Recording, plays back in \(seconds) s" }
+    static let playing = "Playing"
+    static func micTestFailed(_ message: String) -> String { "Microphone test failed: \(message)" }
+    static let micTestRecordingFailed = "Recording failed."
+    static let playTestSound = "Play test sound"
+    static let playTestSoundDescription = "A short tone on this speaker"
+    static let deviceSelectionUnavailable = "Device selection unavailable"
+    static let frontCamera = "Front camera"
+    static let backCamera = "Back camera"
+    // Device problem lines (spec 2.4, mobile wording for "Blocked for this site.")
+    static func accessOff(_ kind: String) -> String { "\(kind) access is off for this app." }
+    static func deviceInUse(_ kind: String) -> String { "Your \(kind) is in use by another app. Close it, then try again." }
+    static func deviceNotFound(_ kind: String) -> String { "No \(kind) found." }
+    static func deviceFailed(_ kind: String) -> String { "Your \(kind) could not start." }
+    static let blockedShort = "Blocked"
+    static let tryAgain = "Try again"
+
+    // MARK: Connection check (spec 2.6)
+    static let connectionChecking = "Verifying Network"
+    static let connectionReady = "Ready to Join!"
+    static let connectionTcpOnly = "UDP is blocked, so audio and video will go over TCP, which can add delay."
+    static let connectionBlockedAll = "Neither UDP nor TCP reaches the media servers. Allow UDP 3478 or TCP 443 to *.chime.aws."
+    static func connectionNoSignaling(_ reason: String) -> String { "Could not reach the meeting: \(reason)." }
+    static let reasonSignalingFailed = "signaling connection failed"
+    static let reasonNoTurn = "no TURN credentials"
+    static let reasonNoReply = "no reply from signaling"
+
+    // MARK: Dock
+    static let mute = "Mute"
+    static let unmute = "Unmute"
+    static let startVideo = "Start video"
+    static let stopVideo = "Stop video"
+    static let share = "Share"
+    static let stopShare = "Stop share"
+    static let react = "React"
+    static let reactHandRaised = "React (your hand is raised)"
+    static let people = "People"
+    static let chat = "Chat"
+    static let more = "More"
+    static let leave = "Leave"
+    static let transcript = "Transcript"
+    static let audioOptions = "Audio options"
+    static let cameraOptions = "Camera options"
+    static let endMeetingForEveryone = "End meeting for everyone"
+    static let promote = "Promote to the primary meeting"
+    static let demote = "Demote from the primary meeting"
+
+    // MARK: Header / details
+    static let meetingDetails = "Meeting details"
+    static let title = "Title"
+    static let meetingId = "Meeting ID"
+    static let yourAttendeeId = "Your attendee ID"
+    static let joinLink = "Join link"
+    static let copyJoinLink = "Copy join link"
+    static let copyLink = "Copy link"
+    static let copyJoinLinkWithOptions = "Copy join link with these options"
+    static let joinLinkCopied = "Join link copied."
+    static let weakConnectionShort = "Weak connection"
+    static let reconnecting = "Reconnecting"
+    static func mediaRegionCode(_ code: String) -> String { "Media region: \(code)" }
+    static let close = "Close"
+    static let done = "Done"
+    static let cancel = "Cancel"
+    static let dismiss = "Dismiss"
+
+    // MARK: Leave dialog
+    static let leaveTitle = "Leave the meeting?"
+    static let leaveBody = "You can rejoin with the same link."
+    static let endTitle = "End the meeting for everyone?"
+    static let endBody = "Everyone is disconnected and the meeting cannot be joined again."
+    static let endForEveryone = "End for everyone"
+
+    // MARK: Stage
+    static let noOneHasCamera = "No one else has their camera on."
+    static let onlyOneHere = "You're the only one here."
+    static let shareTheLink = "Share the link to invite others."
+    static let youSuffix = " (you)"
+    static let contentSuffix = " (content)"
+    static func cameraOffTile(_ name: String) -> String { "\(name), camera off" }
+    static let paused = "Paused"
+    static let pausedLowBandwidth = "Paused: low bandwidth"
+    static let previousPage = "Previous page of videos"
+    static let nextPage = "Next page of videos"
+    static let videoTileOptions = "Video tile options"
+    static let mirrorMyVideo = "Mirror my video"
+    static let stopMirroring = "Stop mirroring my video"
+    static let pinToStage = "Pin to stage"
+    static let unpin = "Unpin"
+    static let pauseVideo = "Pause video"
+    static let resumeVideo = "Resume video"
+    static let hideSelfView = "Hide self view"
+    static let showSelfView = "Show self view"
+    static let callOnHold = "The call is on hold."
+    static let resume = "Resume"
+
+    // MARK: More menu
+    static let layout = "Layout"
+    static let layoutSpeaker = "Speaker"
+    static let layoutSpeakerDescription = "Whoever is talking, large"
+    static let layoutGallery = "Gallery"
+    static let layoutGalleryDescription = "Everyone the same size"
+    static let layoutSpotlight = "Spotlight"
+    static let layoutSpotlightDescription = "Only the speaker or shared content"
+    static let showMediaMetrics = "Show media metrics"
+    static let hideMediaMetrics = "Hide media metrics"
+    static let developerOptions = "Show developer options"
+    static let showCaptions = "Show captions"
+    static let stopTranscriptionForEveryone = "Stop transcription for everyone"
+    static let videoOnlyStage = "Show only people with video"
+    static let openSettings2 = "Open settings"
+    static let muteIncomingAudio = "Mute incoming audio"
+    static let applyBackgroundEffects = "Apply background effects"
+
+    // MARK: Share menu (iOS: in-app capture and the ReplayKit broadcast extension)
+    static let shareThisApp = "Share this app"
+    static let shareThisAppDescription = "Only what this app shows"
+    static let shareDeviceScreen = "Share your screen"
+    static let shareDeviceScreenDescription = "The system asks to start a broadcast"
+    static let shareUnavailableSimulator = "Not available in the simulator"
+
+    // MARK: Reactions
+    static let raiseHand = "Raise hand"
+    static let lowerHand = "Lower hand"
+    static let handRaised = "Hand raised"
+    static func raisedHand(_ name: String) -> String { "\(name) raised their hand" }
+    static func handsRaised(_ count: Int) -> String { "\(count) raised \(count == 1 ? "hand" : "hands")" }
+    static let you = "You"
+
+    // MARK: Panels
+    static let participants = "Participants"
+    static let closeParticipants = "Close participants"
+    static let closeChat = "Close chat"
+    static let closeTranscript = "Close transcript"
+    static let closeMediaMetrics = "Close media metrics"
+    static let mediaMetrics = "Media metrics"
+    static let messageEveryone = "Message everyone"
+    static let send = "Send"
+    static let newMessages = "New messages"
+    static let replicaCannotSend = "Promote to the primary meeting to send messages"
+    static let connectionLost = "Connection lost"
+    static let muted = "Muted"
+    static let speaking = "Speaking"
+    static let microphoneOn = "Microphone on"
+    static let noMetricsYet = "No metrics yet."
+
+    // MARK: Transcription
+    static let startingTranscription = "Starting live transcription"
+    static let transcriptionStopped = "Live transcription stopped."
+    static func couldNotStartTranscription(_ message: String) -> String { "Could not start transcription: \(message)" }
+    static func couldNotStopTranscription(_ message: String) -> String { "Could not stop transcription: \(message)" }
+    static let captionsSettings = "Captions settings"
+    static let languageOptionsNeedTwo = "Language identification needs at least two language options."
+    static func transcriptionStatus(type: String, time: String, region: String, configuration: String, reason: String?) -> String {
+        "Live transcription \(type) at \(time) in \(region) with configuration \(configuration)"
+            + (reason.map { " due to \"\($0)\"." } ?? "")
+    }
+    static func transcriptionStatusBrief(type: String, time: String, language: String?, reason: String?) -> String {
+        "Live transcription \(type) at \(time)" + (language.map { " (\($0))" } ?? "") + (reason.map { ": \($0)" } ?? ".")
+    }
+
+    // MARK: Toasts
+    static func failed(_ context: String, _ message: String) -> String { "Failed \(context): \(message)" }
+    static func attendeeJoined(_ name: String) -> String { "\(name) joined." }
+    static func attendeeLeft(_ name: String) -> String { "\(name) left." }
+    static let weakConnection = "Your connection is weak. Video quality may drop."
+    static let weakConnectionStill = "Your connection is still weak. Turning off incoming video can help the audio."
+    static let turnOffIncomingVideo = "Turn off incoming video"
+    static let incomingVideoOff = "Incoming video is off."
+    static let cameraAvailable = "You can turn on your camera now."
+    static let cameraAtCapacity = "Camera video is unavailable: the meeting is at capacity."
+    static let cannotStartCamera = "Cannot turn on camera: the meeting is at its video capacity."
+    static let videoAtCapacity = "Video cannot be started: the meeting is at its video capacity."
+    static func microphoneDisconnected(_ label: String?) -> String {
+        "Microphone disconnected. Now using \(label ?? "the default microphone")."
+    }
+    static func shareReplaced(_ name: String) -> String { "\(name) started sharing, so your share stopped." }
+    static let contentShareRefused = "Sharing could not start: the meeting already has as many content shares as it allows."
+    static let settingsReset = "Settings are back to their defaults."
+    static let undo = "Undo"
+    static let promoted = "Promoted to the primary meeting."
+    static func promotionFailed(_ status: String) -> String { "Failed to promote to primary meeting: \(status)" }
+    static func demoted(_ status: String) -> String { "Demoted from the primary meeting: \(status)" }
+    static let retry = "Retry"
+    static let retryPromotion = "Retry promotion"
+    // Mobile wording of the browser-only strings ("in this browser" -> "on this device").
+    static let noiseSuppressionUnsupported = "Noise suppression is not supported on this device."
+    static let backgroundUnavailable = "Background effects could not start on this device, so the camera shows as is."
+    static let clipboardUnavailable = "This app cannot use the clipboard. Copy the link from Meeting details."
+
+    // Contexts for `failed(_:_:)`.
+    static let contextMute = "changing mute"
+    static let contextCamera = "changing the camera"
+    static let contextCaptions = "changing captions"
+    static let contextPromotion = "changing promotion"
+    static let contextEnd = "ending the meeting"
+    static let contextRejoin = "rejoining"
+    static let contextShare = "starting content share"
+    static let contextSend = "sending the message"
+
+    // MARK: Settings
+    static let settingsTitle = "Settings"
+    static let reset = "Reset"
+    static let resetTitle = "Reset to defaults"
+    static let devicesSection = "Devices"
+    static let optionsSection = "Options"
+    static let cameraSection = "Camera"
+    static let backgroundSection = "Background"
+    static let imagesSection = "Images"
+    static let colorsSection = "Colors"
+    static let contentShareSection = "Content share"
+    static let beach = "Beach"
+    static let effectNone = "None"
+    static let effectBlur = "Blur"
+    static let effectColor = "Color"
+    static let effectImage = "Image"
+    static let colorNames = ["Blue", "Teal", "Green", "Purple", "Red", "Slate", "Stone"]
+}
