@@ -79,7 +79,7 @@ final class MeetingModule {
         guard url.scheme == "chimesdkdemo" else { return false }
         logger.info(msg: "[DEMO] Deep link \(url.absoluteString)")
         if activeMeeting != nil && root.current is MeetingViewController {
-            ToastCenter.shared.show("Leave the meeting to open a meeting link.", durationMs: 4000)
+            ToastCenter.shared.show(Str.leaveToOpenLink, durationMs: 4000)
             return true
         }
         config.apply(queryItems: DemoConfig.queryItems(of: url))
@@ -171,7 +171,7 @@ final class MeetingModule {
 
     private func startCallKit(_ model: MeetingModel) {
         guard let call = model.call else {
-            showFailed(title: Str.couldNotJoin, body: nil, error: "CallKit is not available")
+            showFailed(title: Str.couldNotJoin, body: nil, error: Str.callKitUnavailable)
             return
         }
         model.prepareCallKitStart(muted: config.bool(.joinMuted),
@@ -180,7 +180,7 @@ final class MeetingModule {
         switch model.callKitOption {
         case .incoming:
             let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
-            ToastCenter.shared.show("CallKit: the incoming call arrives in 10 s.", durationMs: 5000)
+            ToastCenter.shared.show(Str.callKitIncomingSoon, durationMs: 5000)
             DispatchQueue.main.asyncAfter(deadline: .now() + incomingCallKitDelayInSeconds) {
                 CallKitManager.shared().reportNewIncomingCall(with: call)
                 UIApplication.shared.endBackgroundTask(task)

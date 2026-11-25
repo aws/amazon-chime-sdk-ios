@@ -215,8 +215,79 @@ final class SettingsViewController: UIViewController {
     /// Feature rows ahead of the schema rows (device pickers on the Video tab arrive with the gallery).
     private func contributedRows(_ group: OptionGroup) -> [UIView] { [] }
 
-    /// Background thumbnails (Images: Beach; Colors: seven swatches).
-    private func backgroundGalleryRows() -> [UIView] { [] }
+    /// The JS demo's colour presets (`devices/BackgroundImagePicker.ts`).
+    static let backgroundColors: [(String, String)] = Array(zip(Str.colorNames,
+        ["#1d4ed8", "#0f766e", "#15803d", "#7e22ce", "#be123c", "#334155", "#e7e5e4"]))
+
+    /// Background thumbnails: Images (the Beach sample) and Colors (seven swatches). Picking one sets
+    /// the effect; the pressed tile reflects the current effect and choice.
+    private func backgroundGalleryRows() -> [UIView] {
+        let effect = config.string(.backgroundEffect)
+        let color = config.string(.backgroundColor).lowercased()
+        let beach = galleryTile(label: Str.beach, image: UIImage(named: "beach"), color: nil,
+                                selected: effect == "image") { [weak self] in
+            self?.config.set(.backgroundEffect, text: "image")
+        }
+        var swatches: [UIView] = []
+        for (name, hex) in SettingsViewController.backgroundColors {
+            swatches.append(galleryTile(label: name, image: nil, color: UIColor(hexString: hex),
+                                        selected: effect == "color" && color == hex) { [weak self] in
+                self?.config.set(.backgroundColor, text: hex)
+                self?.config.set(.backgroundEffect, text: "color")
+            })
+        }
+        return [gallery(Str.imagesSection, [beach]), gallery(Str.colorsSection, swatches)]
+    }
+
+    private func gallery(_ title: String, _ tiles: [UIView]) -> UIView {
+        let heading = UILabel.make(title, font: Fonts.fieldLabel, color: Palette.textMuted)
+        heading.accessibilityTraits = .header
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.spacing = Metrics.space2
+        var row: UIStackView?
+        for (index, tile) in tiles.enumerated() {
+            if index % 5 == 0 {
+                let newRow = UIStackView()
+                newRow.spacing = Metrics.space2
+                grid.addArrangedSubview(newRow)
+                row = newRow
+            }
+            row?.addArrangedSubview(tile)
+        }
+        if let last = row {
+            last.addArrangedSubview(UIView())
+        }
+        let stack = UIStackView(arrangedSubviews: [heading, grid])
+        stack.axis = .vertical
+        stack.spacing = 6
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.layoutMargins = UIEdgeInsets(top: 12, left: 0, bottom: 4, right: 0)
+        return stack
+    }
+
+    private func galleryTile(label: String, image: UIImage?, color: UIColor?, selected: Bool,
+                             action: @escaping () -> Void) -> UIView {
+        let button = UIButton(type: .custom)
+        button.backgroundColor = color ?? Palette.tileBg
+        if let image = image {
+            button.setImage(image, for: .normal)
+            button.imageView?.contentMode = .scaleAspectFill
+        }
+        button.clipsToBounds = true
+        button.layer.cornerRadius = Metrics.radiusS
+        button.layer.borderWidth = selected ? 2 : 1
+        button.layer.borderColor = (selected ? Palette.accent : Palette.border).resolvedColor(with: traitCollection).cgColor
+        button.accessibilityLabel = label
+        button.accessibilityTraits = selected ? [.button, .selected] : .button
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 56),
+            button.heightAnchor.constraint(equalToConstant: 35),
+        ])
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return button
+    }
 
     private func sectionTitle(_ text: String) -> UIView {
         let label = UILabel.make(text.uppercased(), font: Fonts.sectionHeader, color: Palette.textMuted)

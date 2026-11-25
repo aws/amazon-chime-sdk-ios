@@ -545,6 +545,55 @@ final class TranscriptPanel: PanelSection {
     }
 }
 
+// MARK: Media metrics (developer mode)
+
+/// The SDK's metrics as a plain sorted list (charts are not in round 1). Row identifiers
+/// `<metric> metric` / `<metric> value` match the old Metrics tab for the Device Farm scripts.
+final class MetricsPanel: PanelSection {
+    private weak var model: MeetingModel?
+    private let scroll = UIScrollView()
+    private let list = UIStackView()
+
+    init(model: MeetingModel) {
+        self.model = model
+        super.init(title: Str.mediaMetrics, closeLabel: Str.closeMediaMetrics)
+        list.axis = .vertical
+        list.spacing = 6
+        content.addSubview(scroll)
+        scroll.pinEdges(to: content)
+        scroll.addSubview(list)
+        list.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
+            list.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -8),
+            list.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 14),
+            list.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -14),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func didOpen() { reload() }
+
+    func reload() {
+        guard let model = model else { return }
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if model.metrics.isEmpty {
+            list.addArrangedSubview(UILabel.make(Str.noMetricsYet, font: Fonts.small, color: Palette.textMuted))
+            return
+        }
+        for (name, value) in model.metrics {
+            let key = UILabel.make(name, font: Fonts.mono(12), color: Palette.textMuted)
+            key.accessibilityIdentifier = "\(name) metric"
+            let text = UILabel.make(value, font: Fonts.mono(12), align: .right)
+            text.accessibilityIdentifier = "\(name) value"
+            let row = UIStackView(arrangedSubviews: [key, text])
+            row.spacing = Metrics.space3
+            list.addArrangedSubview(row)
+        }
+    }
+}
+
 extension UITextView {
     func scrollRangeToVisibleIfPossible(_ range: NSRange) {
         guard let text = attributedText, range.location < text.length else { return }

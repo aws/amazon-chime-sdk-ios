@@ -24,6 +24,14 @@ final class DeviceCheckViewController: UIViewController {
     private let placeholderLabel = UILabel.make(Str.cameraIsOff, font: Fonts.body(14), color: Palette.tileFg, align: .center)
     private let micToggle = RoundToggle()
     private let cameraToggle = RoundToggle()
+    private let backgroundToggle = RoundToggle()
+    private let backgroundPicker = SelectButton(icon: Icon.sparkles(16), trailingRight: true)
+    private let connectionCheck = ConnectionCheck()
+    private let connectionLine = UIStackView()
+    private let connectionIcon = UIImageView()
+    private let connectionSpinner = UIActivityIndicatorView(style: .medium)
+    private let connectionLabel = UILabel.make(nil, font: Fonts.small, color: Palette.textMuted, lines: 0)
+    private var configToken: UUID?
     private let microphonePicker = SelectButton(icon: Icon.mic(16))
     private let speakerPicker = SelectButton(icon: Icon.volume(16))
     private let cameraPicker = SelectButton(icon: Icon.video(16))
@@ -51,10 +59,18 @@ final class DeviceCheckViewController: UIViewController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    deinit {
+        if let token = configToken { config.removeListener(token) }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Palette.bg
         buildLayout()
+        configToken = config.addListener { [weak self] key in
+            if key == .backgroundEffect || key == .noiseSuppression { self?.renderToggles() }
+        }
+        startConnectionCheck()
         model.videoModel.mirrorSelfView = config.bool(.mirrorSelfView)
         model.videoModel.onProblem = { [weak self] problem in self?.cameraProblemChanged(problem) }
         restoreCamera()
@@ -66,6 +82,7 @@ final class DeviceCheckViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopTools()
+        connectionCheck.cancel()
     }
 
     override func viewDidLayoutSubviews() {
@@ -209,17 +226,84 @@ final class DeviceCheckViewController: UIViewController {
         micToggle.addAction(UIAction { [weak self] _ in self?.toggleMic() }, for: .touchUpInside)
         cameraToggle.addAction(UIAction { [weak self] _ in self?.toggleCamera() }, for: .touchUpInside)
         cameraToggle.isEnabled = !model.videoDisabled
-        return [micToggle, cameraToggle]
+        backgroundToggle.accessibilityIdentifier = "toggleBackground"
+        backgroundToggle.addAction(UIAction { [weak self] _ in self?.toggleBackground() }, for: .touchUpInside)
+        backgroundToggle.isHidden = model.videoDisabled
+        return [micToggle, cameraToggle, backgroundToggle]
     }
 
     private func pickerRows() -> [UIView] {
-        [labeled(Str.microphone, microphonePicker, micProblem),
-         labeled(Str.speaker, speakerPicker, nil),
-         labeled(Str.camera, cameraPicker, cameraProblem)]
+        backgroundPicker.accessibilityIdentifier = "pickerBackground"
+        backgroundPicker.addAction(UIAction { [weak self] _ in
+            guard let self = self else { return }
+            MeetingModule.shared().presentSettings(from: self, tab: .video)
+        }, for: .touchUpInside)
+        var rows = [labeled(Str.microphone, microphonePicker, micProblem),
+                    labeled(Str.speaker, speakerPicker, nil),
+                    labeled(Str.camera, cameraPicker, cameraProblem)]
+        if !model.videoDisabled {
+            rows.append(labeled(Str.backgroundEffect, backgroundPicker, nil))
+        }
+        return rows
     }
 
-    /// Slot for rows under the Join bar (the connection check adds its line here).
-    private func addStatusRows(to column: UIStackView) {}
+    /// The connection check's status line under Join now.
+    private func addStatusRows(to column: UIStackView) {
+        connectionSpinner.color = Palette.textMuted
+        connectionSpinner.hidesWhenStopped = true
+        connectionSpinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+        connectionIcon.contentMode = .center
+        connectionIcon.setContentHuggingPriority(.required, for: .horizontal)
+        connectionLine.addArrangedSubview(connectionSpinner)
+        connectionLine.addArrangedSubview(connectionIcon)
+        connectionLine.addArrangedSubview(connectionLabel)
+        connectionLine.spacing = 6
+        connectionLine.alignment = .center
+        connectionLine.isAccessibilityElement = true
+        connectionLine.accessibilityTraits = .updatesFrequently
+        connectionLine.accessibilityIdentifier = "textConnectionStatus"
+        column.addArrangedSubview(connectionLine)
+    }
+
+    // MARK: Connection check
+
+    private func startConnectionCheck() {
+        showConnection(state: .checking, text: Str.connectionChecking)
+        let urls = model.configuration.urls
+        connectionCheck.run(signalingUrl: urls.signalingUrl, joinToken: model.configuration.credentials.joinToken,
+                            sdkVersion: Versioning.sdkVersion()) { [weak self] result in
+            guard let self = self else { return }
+            self.model.logger.info(msg: result.logLine)
+            let status = result.status
+            self.showConnection(state: status.state, text: status.text)
+        }
+    }
+
+    private func showConnection(state: ConnectionCheckResult.State, text: String) {
+        connectionLabel.text = text
+        connectionLine.accessibilityLabel = text
+        switch state {
+        case .checking:
+            connectionSpinner.startAnimating()
+            connectionIcon.isHidden = true
+            connectionLabel.textColor = Palette.textMuted
+        case .ready:
+            connectionSpinner.stopAnimating()
+            connectionIcon.isHidden = false
+            connectionIcon.image = Icon.check(14)?.withRenderingMode(.alwaysTemplate)
+            connectionIcon.tintColor = Palette.success
+            connectionLabel.textColor = Palette.success
+        case .warning:
+            connectionSpinner.stopAnimating()
+            connectionIcon.isHidden = false
+            connectionIcon.image = Icon.triangleAlert(14)?.withRenderingMode(.alwaysTemplate)
+            connectionIcon.tintColor = Palette.warning
+            connectionLabel.textColor = Palette.warning
+        }
+        if state != .checking {
+            UIAccessibility.post(notification: .announcement, argument: text)
+        }
+    }
 
     private func labeled(_ title: String, _ control: UIView, _ problem: UIView?) -> UIView {
         let label = UILabel.make(title, font: Fonts.fieldLabel, color: Palette.textMuted)
@@ -246,6 +330,24 @@ final class DeviceCheckViewController: UIViewController {
         cameraToggle.accessibilityIdentifier = "toggleCamera"
         cameraToggle.accessibilityLabel = camProblem ? Str.cameraBlockedLabel : (cameraOn ? Str.joinWithCameraOn : Str.joinWithCameraOff)
         micProblem.show(micProblemOn ? Str.accessOff(Str.microphone) : nil, action: micProblemOn ? Str.openSettings : nil)
+        let effect = config.string(.backgroundEffect)
+        let effectOn = effect != "none"
+        let wouldUse = effectOn ? effect : (config.remembered("lastBackgroundEffect") ?? "blur")
+        backgroundToggle.apply(effectOn ? .feature : .on, image: Icon.sparkles(), problem: false)
+        backgroundToggle.accessibilityLabel = Str.backgroundToggle(DemoOptions.spec(.backgroundEffect).label(forValue: wouldUse))
+        backgroundToggle.accessibilityValue = effectOn ? "on" : "off"
+        backgroundPicker.setValue(DemoOptions.spec(.backgroundEffect).label(forValue: effect), accessibilityName: Str.backgroundEffect)
+    }
+
+    /// On: the last effect used (default Blur). Off: remembers the current one, then None.
+    private func toggleBackground() {
+        let effect = config.string(.backgroundEffect)
+        if effect == "none" {
+            config.set(.backgroundEffect, text: config.remembered("lastBackgroundEffect") ?? "blur")
+        } else {
+            config.remember("lastBackgroundEffect", effect)
+            config.set(.backgroundEffect, text: "none")
+        }
     }
 
     private func toggleMic() {
@@ -449,6 +551,9 @@ final class DeviceCheckViewController: UIViewController {
     private func join() {
         guard !joining else { return }
         joining = true
+        // Its signaling socket uses this attendee's join token: close it before audio starts.
+        connectionCheck.cancel()
+        connectionLine.isHidden = true
         joinButton.isEnabled = false
         backButton.isEnabled = false
         progress.setRunning(true, label: Str.joining)

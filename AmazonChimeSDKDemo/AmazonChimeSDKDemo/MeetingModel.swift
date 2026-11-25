@@ -155,6 +155,7 @@ final class MeetingModel: NSObject {
 
     private var tickTimer: Timer?
     private var lastSecond = -1
+    private var configToken: UUID?
 
     init(meetingTitle: String, selfName: String, config: DemoConfig, api: DemoApi, joinResponse: JoinMeetingResponse) {
         self.meetingTitle = meetingTitle
@@ -175,6 +176,42 @@ final class MeetingModel: NSObject {
         } else if callKitOption == .outgoing {
             call = createCall(isOutgoing: true)
         }
+        configToken = config.addListener { [weak self] key in self?.configChanged(key) }
+        videoModel.mirrorSelfView = config.bool(.mirrorSelfView)
+        applyBackground()
+    }
+
+    deinit {
+        if let token = configToken { config.removeListener(token) }
+    }
+
+    private func configChanged(_ key: OptionKey) {
+        switch key {
+        case .backgroundEffect, .backgroundBlurStrength, .backgroundColor:
+            applyBackground()
+        case .mirrorSelfView:
+            videoModel.mirrorSelfView = config.bool(.mirrorSelfView)
+        case .logLevel:
+            logger.setLogLevel(level: JoinRequestService.logLevel(config.string(.logLevel)))
+        default:
+            break
+        }
+    }
+
+    /// Background effect (live option): blur strength, colour rendered into an image, or the beach image.
+    /// When it cannot run the option goes back to None with a notice.
+    private func applyBackground() {
+        let effect = config.string(.backgroundEffect)
+        if effect != "none" {
+            config.remember("lastBackgroundEffect", effect)
+        }
+        let ok = videoModel.applyBackground(effect: effect, blurStrength: config.string(.backgroundBlurStrength),
+                                            colorHex: config.string(.backgroundColor))
+        if !ok {
+            config.set(.backgroundEffect, text: "none")
+            toast(Str.backgroundUnavailable, ms: 6000)
+        }
+        onEvent?(.localVideo)
     }
 
     // MARK: Identity
@@ -297,6 +334,10 @@ final class MeetingModel: NSObject {
     private func finish(_ reason: LeaveReason) {
         tickTimer?.invalidate()
         tickTimer = nil
+        if let token = configToken {
+            config.removeListener(token)
+            configToken = nil
+        }
         removeObservers()
         stopSession()
         ToastCenter.shared.clearAll()

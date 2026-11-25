@@ -29,6 +29,7 @@ final class MeetingViewController: UIViewController {
     private lazy var peoplePanel = PeoplePanel(model: model)
     private lazy var chatPanel = ChatPanel(model: model)
     private lazy var transcriptPanel = TranscriptPanel(model: model)
+    private lazy var metricsPanel = MetricsPanel(model: model)
     private let captionsBar = CaptionsBar()
     private let moreButton = DockButton(kind: .plain)
     private let leaveButton = DockButton(kind: .danger)
@@ -58,7 +59,7 @@ final class MeetingViewController: UIViewController {
         if let token = configToken { config.removeListener(token) }
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .default }
     override var prefersHomeIndicatorAutoHidden: Bool { dockHidden }
 
     override func viewDidLoad() {
@@ -259,6 +260,7 @@ final class MeetingViewController: UIViewController {
         panelHost.register(.people, peoplePanel)
         panelHost.register(.chat, chatPanel)
         panelHost.register(.transcript, transcriptPanel)
+        panelHost.register(.metrics, metricsPanel)
         panelHost.onChange = { [weak self] in self?.panelsChanged() }
         view.insertSubview(panelHost, belowSubview: dock)
         panelHost.translatesAutoresizingMaskIntoConstraints = false
@@ -366,6 +368,8 @@ final class MeetingViewController: UIViewController {
         case .transcription:
             if !model.captionsVisible { captionsBar.hide() }
             if !model.transcriptionActive { panelHost.close(.transcript) }
+        case .metrics:
+            if panelHost.isOpen(.metrics) { metricsPanel.reload() }
         default:
             break
         }
@@ -382,12 +386,12 @@ final class MeetingViewController: UIViewController {
             stage.showAttendeeIds = config.bool(.developerMode)
             stage.render()
             if !config.bool(.developerMode) { panelHost.close(.metrics) }
+        case .backgroundEffect:
+            renderDock()
         case .captionsSize:
             if model.captionsVisible { captionsBar.show(model.recentCaptions, size: config.string(.captionsSize)) }
         case .noiseSuppression:
             model.applyNoiseSuppression()
-        case .logLevel:
-            model.logger.setLogLevel(level: JoinRequestService.logLevel(config.string(.logLevel)))
         default:
             break
         }
@@ -604,7 +608,15 @@ final class MeetingViewController: UIViewController {
         })]
     }
 
-    private func moreDeveloperItems() -> [SheetItem] { [] }
+    /// Developer mode: the plain media metrics list.
+    private func moreDeveloperItems() -> [SheetItem] {
+        guard config.bool(.developerMode) else { return [] }
+        let open = panelHost.isOpen(.metrics)
+        return [SheetItem.action(SheetAction(open ? Str.hideMediaMetrics : Str.showMediaMetrics, icon: Icon.activity(),
+                                             identifier: "menuMediaMetrics") { [weak self] in
+            self?.togglePanel(.metrics)
+        })]
+    }
 
     private func moreCaptionItems() -> [SheetItem] {
         var items: [SheetItem] = [

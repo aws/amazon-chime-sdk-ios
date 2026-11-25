@@ -194,6 +194,11 @@ enum Str {
     static let shareDeviceScreenDescription = "The system asks to start a broadcast"
     static let shareUnavailableSimulator = "Not available in the simulator"
 
+    // MARK: iOS-only notices (no JS counterpart)
+    static let leaveToOpenLink = "Leave the meeting to open a meeting link."
+    static let callKitIncomingSoon = "CallKit: the incoming call arrives in 10 s."
+    static let callKitUnavailable = "CallKit is not available"
+
     // MARK: Reactions
     static let raiseHand = "Raise hand"
     static let lowerHand = "Lower hand"

@@ -141,6 +141,12 @@
 		AAAC5E74C2D80FCE49D757F0 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54287DD62F88A231688B01AF /* SettingsViewController.swift */; };
 		41CAF153242EAFD242A9F2F6 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54287DD62F88A231688B01AF /* SettingsViewController.swift */; };
 		74A4404A40841A2EEA701358 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54287DD62F88A231688B01AF /* SettingsViewController.swift */; };
+		ED38BC27794D1AB5F0346B4F /* ConnectionCheckProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 708AD7384F8DE95BB428F5DE /* ConnectionCheckProtocol.swift */; };
+		8950DE56122CEACD1793301C /* ConnectionCheckProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 708AD7384F8DE95BB428F5DE /* ConnectionCheckProtocol.swift */; };
+		D05A28DF7092EF69A569887D /* ConnectionCheckProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 708AD7384F8DE95BB428F5DE /* ConnectionCheckProtocol.swift */; };
+		93B204EDDFD6A9852B62AEA2 /* ConnectionCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7133AE59272218060F55822B /* ConnectionCheck.swift */; };
+		F5EE64787F6E545909583C45 /* ConnectionCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7133AE59272218060F55822B /* ConnectionCheck.swift */; };
+		9098BE75D28A799D4D2E091B /* ConnectionCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7133AE59272218060F55822B /* ConnectionCheck.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -320,6 +326,8 @@
 		DD806C257D893AD9F99ACD96 /* ToastCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToastCenter.swift; sourceTree = "<group>"; };
 		778EF3F810B1B58749BF32CF /* PanelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelsView.swift; sourceTree = "<group>"; };
 		54287DD62F88A231688B01AF /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		708AD7384F8DE95BB428F5DE /* ConnectionCheckProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionCheckProtocol.swift; sourceTree = "<group>"; };
+		7133AE59272218060F55822B /* ConnectionCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionCheck.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -507,6 +515,7 @@
 				00D82F1D25B2732D000496A2 /* PostLogger.swift */,
 				00D82F2325B27BD5000496A2 /* LogEntry.swift */,
 				001FDF2525B7605000774605 /* LogRequestBody.swift */,
+				7133AE59272218060F55822B /* ConnectionCheck.swift */,
 			);
 			path = utils;
 			sourceTree = "<group>";
@@ -535,6 +544,7 @@
 				076FB0F7CC9BF4D292F810A4 /* DemoOptions.swift */,
 				2999FF632B627A47852969F4 /* StagePolicy.swift */,
 				B741289A69866F04220D2D14 /* Strings.swift */,
+				708AD7384F8DE95BB428F5DE /* ConnectionCheckProtocol.swift */,
 			);
 			path = core;
 			sourceTree = "<group>";
@@ -996,6 +1006,8 @@
 				611D22258829F4F2505A769B /* ToastCenter.swift in Sources */,
 				EF07202D0F808BA9C1B78FB2 /* PanelsView.swift in Sources */,
 				AAAC5E74C2D80FCE49D757F0 /* SettingsViewController.swift in Sources */,
+				ED38BC27794D1AB5F0346B4F /* ConnectionCheckProtocol.swift in Sources */,
+				93B204EDDFD6A9852B62AEA2 /* ConnectionCheck.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1035,6 +1047,8 @@
 				B7363363B7E55EAEB525586F /* ToastCenter.swift in Sources */,
 				0B0AABAC29B5F0B70F8F0A8E /* PanelsView.swift in Sources */,
 				41CAF153242EAFD242A9F2F6 /* SettingsViewController.swift in Sources */,
+				8950DE56122CEACD1793301C /* ConnectionCheckProtocol.swift in Sources */,
+				F5EE64787F6E545909583C45 /* ConnectionCheck.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1098,6 +1112,8 @@
 				1E7B65BC9D4401B670AFEC91 /* ToastCenter.swift in Sources */,
 				6DA7DECD04035BA576C77A85 /* PanelsView.swift in Sources */,
 				74A4404A40841A2EEA701358 /* SettingsViewController.swift in Sources */,
+				D05A28DF7092EF69A569887D /* ConnectionCheckProtocol.swift in Sources */,
+				9098BE75D28A799D4D2E091B /* ConnectionCheck.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
