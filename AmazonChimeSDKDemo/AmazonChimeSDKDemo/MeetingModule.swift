@@ -271,8 +271,8 @@ final class MeetingModule {
     // MARK: Settings
 
     func presentSettings(from presenter: UIViewController, tab: OptionGroup = .general, meeting: MeetingModel? = nil) {
-        // The Settings screen arrives with the next milestone.
-        logger.info(msg: "[DEMO] Settings (\(tab.rawValue)) requested")
+        let settings = SettingsViewController(config: config, meeting: meeting, initialTab: tab)
+        presenter.topmostPresented().present(settings, animated: true)
     }
 
     // MARK: CallKit (CallKitManager calls these)

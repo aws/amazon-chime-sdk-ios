@@ -22,6 +22,14 @@ final class MeetingViewController: UIViewController {
     private let micButton = DockButton(kind: .device)
     private let cameraButton = DockButton(kind: .device)
     private let shareButton = DockButton(kind: .feature)
+    private let reactButton = DockButton(kind: .feature)
+    private let peopleButton = DockButton(kind: .feature)
+    private let chatButton = DockButton(kind: .feature)
+    private let panelHost = PanelHost()
+    private lazy var peoplePanel = PeoplePanel(model: model)
+    private lazy var chatPanel = ChatPanel(model: model)
+    private lazy var transcriptPanel = TranscriptPanel(model: model)
+    private let captionsBar = CaptionsBar()
     private let moreButton = DockButton(kind: .plain)
     private let leaveButton = DockButton(kind: .danger)
     private let titlePill = UIControl()
@@ -61,6 +69,7 @@ final class MeetingViewController: UIViewController {
         buildHeader()
         buildBanners()
         buildDock()
+        buildPanels()
         buildBroadcastPicker()
         model.onEvent = { [weak self] event in self?.handle(event) }
         configToken = config.addListener { [weak self] key in self?.configChanged(key) }
@@ -232,7 +241,66 @@ final class MeetingViewController: UIViewController {
 
     /// Dock order on phones: Mic, Camera, Share, React, People, Chat, More, Leave.
     private func dockButtons() -> [UIView] {
-        [micButton, cameraButton, shareButton, moreButton, leaveButton]
+        reactButton.accessibilityIdentifier = "buttonReact"
+        reactButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.openReactMenu() } }, for: .touchUpInside)
+        peopleButton.accessibilityIdentifier = "buttonPeople"
+        peopleButton.setIcon(Icon.users(22), label: Str.people)
+        peopleButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.togglePanel(.people) } }, for: .touchUpInside)
+        chatButton.accessibilityIdentifier = "buttonChat"
+        chatButton.setIcon(Icon.chat(22), label: Str.chat)
+        chatButton.badge.backgroundColor = Palette.accentStrong
+        chatButton.badge.textColor = .white
+        chatButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.togglePanel(.chat) } }, for: .touchUpInside)
+        return [micButton, cameraButton, shareButton, reactButton, peopleButton, chatButton, moreButton, leaveButton]
+    }
+
+    /// The side panel fills the stage above the dock on phones; a 340 pt card on the right otherwise.
+    private func buildPanels() {
+        panelHost.register(.people, peoplePanel)
+        panelHost.register(.chat, chatPanel)
+        panelHost.register(.transcript, transcriptPanel)
+        panelHost.onChange = { [weak self] in self?.panelsChanged() }
+        view.insertSubview(panelHost, belowSubview: dock)
+        panelHost.translatesAutoresizingMaskIntoConstraints = false
+        let fullWidth = panelHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
+        fullWidth.priority = isCompact ? .required : .defaultLow
+        let cardWidth = panelHost.widthAnchor.constraint(equalToConstant: 340)
+        cardWidth.priority = isCompact ? .defaultLow : .required
+        NSLayoutConstraint.activate([
+            panelHost.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            panelHost.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            panelHost.bottomAnchor.constraint(equalTo: dock.topAnchor),
+            fullWidth, cardWidth,
+        ])
+        if !isCompact {
+            panelHost.layer.cornerRadius = Metrics.radiusL
+        }
+        captionsBar.addAction(UIAction { [weak self] _ in self?.togglePanel(.transcript, forceOpen: true) }, for: .touchUpInside)
+        view.insertSubview(captionsBar, belowSubview: panelHost)
+        captionsBar.translatesAutoresizingMaskIntoConstraints = false
+        let captionsWidth = captionsBar.widthAnchor.constraint(lessThanOrEqualToConstant: 900)
+        NSLayoutConstraint.activate([
+            captionsBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            captionsBar.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -12),
+            captionsBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            captionsWidth,
+        ])
+    }
+
+    private func togglePanel(_ kind: PanelKind, forceOpen: Bool = false) {
+        if forceOpen && panelHost.isOpen(kind) { return }
+        panelHost.toggle(kind)
+    }
+
+    private func panelsChanged() {
+        model.chatPanelOpen = panelHost.isOpen(.chat)
+        if panelHost.open.isEmpty {
+            view.endEditing(true)
+            scheduleAutoHide()
+        } else {
+            setDockHidden(false)
+        }
+        renderDock()
     }
 
     private func buildBroadcastPicker() {
@@ -251,13 +319,19 @@ final class MeetingViewController: UIViewController {
 
     private func handle(_ event: MeetingEvent) {
         switch event {
-        case .stage, .roster:
+        case .stage:
             stage.render()
             renderBanner()
             renderDock()
+        case .roster:
+            stage.render()
+            renderBanner()
+            renderDock()
+            if panelHost.isOpen(.people) { peoplePanel.reload() }
         case .levels:
             stage.refreshStatus()
             renderMic()
+            if panelHost.isOpen(.people) { peoplePanel.refresh() }
         case .mute:
             renderMic()
         case .localVideo, .share, .promotion:
@@ -274,7 +348,27 @@ final class MeetingViewController: UIViewController {
 
     /// Panels, reactions, chat and captions.
     private func handleFeatureEvent(_ event: MeetingEvent) {
-        if case .hands = event { stage.refreshStatus() }
+        switch event {
+        case let .reaction(_, emoji, sender):
+            stage.floatReaction(emoji, sender: sender)
+        case .hands:
+            stage.refreshStatus()
+            renderDock()
+            if panelHost.isOpen(.people) { peoplePanel.reload() }
+        case .chat:
+            if panelHost.isOpen(.chat) { chatPanel.reload() }
+            renderDock()
+        case .transcript:
+            if panelHost.isOpen(.transcript) { transcriptPanel.reload() }
+            if model.captionsVisible {
+                captionsBar.show(model.recentCaptions, size: config.string(.captionsSize))
+            }
+        case .transcription:
+            if !model.captionsVisible { captionsBar.hide() }
+            if !model.transcriptionActive { panelHost.close(.transcript) }
+        default:
+            break
+        }
     }
 
     private func configChanged(_ key: OptionKey) {
@@ -287,6 +381,9 @@ final class MeetingViewController: UIViewController {
         case .developerMode:
             stage.showAttendeeIds = config.bool(.developerMode)
             stage.render()
+            if !config.bool(.developerMode) { panelHost.close(.metrics) }
+        case .captionsSize:
+            if model.captionsVisible { captionsBar.show(model.recentCaptions, size: config.string(.captionsSize)) }
         case .noiseSuppression:
             model.applyNoiseSuppression()
         case .logLevel:
@@ -320,6 +417,13 @@ final class MeetingViewController: UIViewController {
         let sharing = isSharing
         shareButton.setIcon(sharing ? Icon.screenShareOff(22) : Icon.screenShare(22), label: sharing ? Str.stopShare : Str.share)
         shareButton.setState(on: sharing, enabled: !model.contentDisabled && !model.replicaDemoted)
+        let hand = model.handRaised
+        reactButton.setIcon(hand ? Icon.hand(22) : Icon.smile(22), label: hand ? Str.reactHandRaised : Str.react)
+        reactButton.setState(on: hand, enabled: !model.replicaDemoted)
+        peopleButton.setState(on: panelHost.isOpen(.people), enabled: true)
+        peopleButton.badge.setCount(model.peopleCount)
+        chatButton.setState(on: panelHost.isOpen(.chat), enabled: true)
+        chatButton.badge.setCount(model.unreadChat)
         holdBanner.isHidden = !model.isOnHold
     }
 
@@ -365,8 +469,8 @@ final class MeetingViewController: UIViewController {
         isCompact && presentedViewController == nil && !UIAccessibility.isVoiceOverRunning && !panelOpen
     }
 
-    /// Overridden by the panels: the dock never hides while a panel is open.
-    private var panelOpen: Bool { false }
+    /// The dock never hides while a panel is open.
+    private var panelOpen: Bool { !panelHost.open.isEmpty }
 
     private func scheduleAutoHide() {
         hideWork?.cancel()
@@ -491,11 +595,71 @@ final class MeetingViewController: UIViewController {
         SheetViewController.present(from: self, title: nil, items: items) { [weak self] in self?.scheduleAutoHide() }
     }
 
-    /// Transcript / captions entries (added with the transcript panel).
-    private func moreFeatureItems() -> [SheetItem] { [] }
+    /// "Transcript" moves into More on phones while transcription runs.
+    private func moreFeatureItems() -> [SheetItem] {
+        guard model.transcriptionActive else { return [] }
+        return [SheetItem.action(SheetAction(Str.transcript, icon: Icon.captions(), checked: panelHost.isOpen(.transcript),
+                                             identifier: "menuTranscript") { [weak self] in
+            self?.togglePanel(.transcript)
+        })]
+    }
+
     private func moreDeveloperItems() -> [SheetItem] { [] }
-    private func moreCaptionItems() -> [SheetItem] { [] }
-    private func moreSettingsItems() -> [SheetItem] { [] }
+
+    private func moreCaptionItems() -> [SheetItem] {
+        var items: [SheetItem] = [
+            SheetItem.action(SheetAction(Str.showCaptions, icon: Icon.captions(), checked: model.captionsVisible,
+                                         enabled: !model.captionsStarting, identifier: "menuShowCaptions") { [weak self] in
+                self?.toggleCaptions()
+            }),
+        ]
+        if model.transcriptionActive {
+            items.append(SheetItem.action(SheetAction(Str.stopTranscriptionForEveryone, icon: Icon.captionsOff(),
+                                                      identifier: "menuStopTranscription") { [weak self] in
+                self?.model.stopTranscription()
+            }))
+        }
+        return items
+    }
+
+    private func moreSettingsItems() -> [SheetItem] {
+        [SheetItem.action(SheetAction(Str.openSettings2, icon: Icon.settings(16), identifier: "menuOpenSettings") { [weak self] in
+            guard let self = self else { return }
+            MeetingModule.shared().presentSettings(from: self, meeting: self.model)
+        })]
+    }
+
+    /// "Show captions": starts transcription when it is not running; off only hides captions here.
+    private func toggleCaptions() {
+        if model.captionsVisible {
+            model.hideCaptions()
+            return
+        }
+        model.startCaptions { [weak self] in
+            guard let self = self else { return }
+            MeetingModule.shared().presentSettings(from: self, tab: .captions, meeting: self.model)
+        }
+        if !model.recentCaptions.isEmpty {
+            captionsBar.show(model.recentCaptions, size: config.string(.captionsSize))
+        }
+    }
+
+    /// Six emoji, then "Raise hand" / "Lower hand".
+    private func openReactMenu() {
+        let emoji = ReactionEmoji.all.map { reaction -> (String, String, () -> Void) in
+            (reaction.emoji, reaction.name, { [weak self] in self?.model.sendReaction(reaction.emoji) })
+        }
+        let items: [SheetItem] = [
+            SheetItem.emojiRow(emoji),
+            .separator,
+            SheetItem.action(SheetAction(model.handRaised ? Str.lowerHand : Str.raiseHand, icon: Icon.hand(16),
+                                         checked: model.handRaised, identifier: "menuRaiseHand") { [weak self] in
+                self?.model.toggleHand()
+                self?.renderDock()
+            }),
+        ]
+        SheetViewController.present(from: self, title: Str.react, items: items) { [weak self] in self?.scheduleAutoHide() }
+    }
 
     /// Speaker routes, noise suppression and "Mute incoming audio" (the mic chevron menu on desktop).
     private func openAudioOptions() {

@@ -660,12 +660,14 @@ final class DemoTextField: UITextField {
     override func textRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: 10, dy: 9) }
     override func editingRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: 10, dy: 9) }
 
+    @discardableResult
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
         updateBorder()
         return result
     }
 
+    @discardableResult
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
         updateBorder()

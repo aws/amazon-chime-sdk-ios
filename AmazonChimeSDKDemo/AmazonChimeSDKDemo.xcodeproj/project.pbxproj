@@ -135,6 +135,12 @@
 		611D22258829F4F2505A769B /* ToastCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD806C257D893AD9F99ACD96 /* ToastCenter.swift */; };
 		B7363363B7E55EAEB525586F /* ToastCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD806C257D893AD9F99ACD96 /* ToastCenter.swift */; };
 		1E7B65BC9D4401B670AFEC91 /* ToastCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD806C257D893AD9F99ACD96 /* ToastCenter.swift */; };
+		EF07202D0F808BA9C1B78FB2 /* PanelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778EF3F810B1B58749BF32CF /* PanelsView.swift */; };
+		0B0AABAC29B5F0B70F8F0A8E /* PanelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778EF3F810B1B58749BF32CF /* PanelsView.swift */; };
+		6DA7DECD04035BA576C77A85 /* PanelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778EF3F810B1B58749BF32CF /* PanelsView.swift */; };
+		AAAC5E74C2D80FCE49D757F0 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54287DD62F88A231688B01AF /* SettingsViewController.swift */; };
+		41CAF153242EAFD242A9F2F6 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54287DD62F88A231688B01AF /* SettingsViewController.swift */; };
+		74A4404A40841A2EEA701358 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54287DD62F88A231688B01AF /* SettingsViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -312,6 +318,8 @@
 		05CC57FD20B1A6206A6728FC /* StatusScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusScreens.swift; sourceTree = "<group>"; };
 		FF07484CA3F70A654FDDF313 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		DD806C257D893AD9F99ACD96 /* ToastCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToastCenter.swift; sourceTree = "<group>"; };
+		778EF3F810B1B58749BF32CF /* PanelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelsView.swift; sourceTree = "<group>"; };
+		54287DD62F88A231688B01AF /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -543,6 +551,8 @@
 				05CC57FD20B1A6206A6728FC /* StatusScreens.swift */,
 				FF07484CA3F70A654FDDF313 /* Theme.swift */,
 				DD806C257D893AD9F99ACD96 /* ToastCenter.swift */,
+				778EF3F810B1B58749BF32CF /* PanelsView.swift */,
+				54287DD62F88A231688B01AF /* SettingsViewController.swift */,
 			);
 			path = ui;
 			sourceTree = "<group>";
@@ -984,6 +994,8 @@
 				8E6BBEDC6459E2B1018903C6 /* StatusScreens.swift in Sources */,
 				388D951C862A0A45C6056DC1 /* Theme.swift in Sources */,
 				611D22258829F4F2505A769B /* ToastCenter.swift in Sources */,
+				EF07202D0F808BA9C1B78FB2 /* PanelsView.swift in Sources */,
+				AAAC5E74C2D80FCE49D757F0 /* SettingsViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1021,6 +1033,8 @@
 				6B33632B482BED8192550BB3 /* StatusScreens.swift in Sources */,
 				878F7BAA81AD846FF1989D3B /* Theme.swift in Sources */,
 				B7363363B7E55EAEB525586F /* ToastCenter.swift in Sources */,
+				0B0AABAC29B5F0B70F8F0A8E /* PanelsView.swift in Sources */,
+				41CAF153242EAFD242A9F2F6 /* SettingsViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1082,6 +1096,8 @@
 				E349B05F5B84B663E8FDC82E /* StatusScreens.swift in Sources */,
 				3D2E5187351115B9C61A3E58 /* Theme.swift in Sources */,
 				1E7B65BC9D4401B670AFEC91 /* ToastCenter.swift in Sources */,
+				6DA7DECD04035BA576C77A85 /* PanelsView.swift in Sources */,
+				74A4404A40841A2EEA701358 /* SettingsViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
