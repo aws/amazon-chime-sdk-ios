@@ -236,6 +236,7 @@ final class StageView: UIView {
                 tile.frame = CGRect(x: area.width - width - 10, y: area.height - height - 10, width: width, height: height)
                 tile.cornerRadius = Metrics.radiusS
                 tile.layer.shadowOpacity = 0.35
+                tile.isHidden = false
                 bringSubviewToFront(tile)
             } else if let frame = frames[id] {
                 if tile.superview !== scroll { scroll.addSubview(tile) }

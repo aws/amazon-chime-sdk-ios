@@ -819,6 +819,8 @@ final class MeetingModel: NSObject {
             }
             if resumingFromHold {
                 self.audioVideo.startRemoteVideo()
+                // stop() on hold dropped the local video source; the camera kept running.
+                if self.isLocalVideoOn { self.videoModel.startSending(self.audioVideo) }
                 if self.isMuted { _ = self.audioVideo.realtimeLocalMute() }
                 self.replan()
             } else {

@@ -588,6 +588,7 @@ final class PillLabel: UIView {
             layer.borderColor = Palette.success.withAlphaComponent(0.45).cgColor
             label.textColor = Palette.text
             dot.backgroundColor = Palette.success
+            dot.alpha = 1
             if !UIAccessibility.isReduceMotionEnabled {
                 UIView.animate(withDuration: 1, delay: 0, options: [.repeat, .autoreverse]) { self.dot.alpha = 0.4 }
             }

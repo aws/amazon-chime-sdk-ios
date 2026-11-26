@@ -42,6 +42,8 @@ final class DeviceCheckViewController: UIViewController {
     private let progress = ProgressStrip()
     private let levelMeter = MicLevelMeter()
     private let micTester = MicTester()
+    private var connectionPending = false
+    private var connectionCancelled = false
     private let testTone = TestTone()
     private var micOn: Bool
     private var cameraOn: Bool
@@ -82,7 +84,19 @@ final class DeviceCheckViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopTools()
-        connectionCheck.cancel()
+        if connectionPending {
+            connectionCheck.cancel()
+            connectionCancelled = true
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Presenting Settings full screen cancelled a check that had not answered yet.
+        if connectionCancelled && !joining {
+            connectionCancelled = false
+            startConnectionCheck()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -268,11 +282,13 @@ final class DeviceCheckViewController: UIViewController {
     // MARK: Connection check
 
     private func startConnectionCheck() {
+        connectionPending = true
         showConnection(state: .checking, text: Str.connectionChecking)
         let urls = model.configuration.urls
         connectionCheck.run(signalingUrl: urls.signalingUrl, joinToken: model.configuration.credentials.joinToken,
                             sdkVersion: Versioning.sdkVersion()) { [weak self] result in
             guard let self = self else { return }
+            self.connectionPending = false
             self.model.logger.info(msg: result.logLine)
             let status = result.status
             self.showConnection(state: status.state, text: status.text)
@@ -466,8 +482,9 @@ final class DeviceCheckViewController: UIViewController {
             self.levelMeter.stop()
             self.micTester.start()
         }
-        micTester.onLabel = { [weak test] label in
+        micTester.onLabel = { [weak self, weak test, weak levelRow] label in
             test?.setTitle(label ?? Str.testMicrophone, enabled: label == nil)
+            if label == nil, levelRow?.window != nil { self?.levelMeter.start() }
         }
         micTester.onFailure = { message in ToastCenter.shared.show(message) }
 

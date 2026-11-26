@@ -18,6 +18,7 @@ final class ConnectionCheck: NSObject {
     static let probeTimeout: TimeInterval = 5
 
     private let queue = DispatchQueue(label: "com.amazonaws.chime.demo.connection-check")
+    /// Main queue only. Everything below it is touched only on `queue`.
     private var generation = 0
     private var session: URLSession?
     private var socket: URLSessionWebSocketTask?
@@ -39,6 +40,12 @@ final class ConnectionCheck: NSObject {
             finish(.unreachable(reason: Str.reasonSignalingFailed))
             return
         }
+        queue.async { [weak self] in
+            self?.start(url: url, joinToken: joinToken, sdkVersion: sdkVersion, finish: finish)
+        }
+    }
+
+    private func start(url: URL, joinToken: String, sdkVersion: String, finish: @escaping (ConnectionCheckResult) -> Void) {
         let session = URLSession(configuration: .ephemeral)
         let socket = session.webSocketTask(with: url, protocols: ["_aws_wt_session", joinToken])
         self.session = session
@@ -48,7 +55,7 @@ final class ConnectionCheck: NSObject {
             self?.queue.async {
                 guard !answered.isSet else { return }
                 answered.isSet = true
-                self?.closeSocket(sendLeave: false)
+                self?.closeSocket(socket, sendLeave: false)
                 finish(.unreachable(reason: reason))
             }
         }
@@ -68,12 +75,12 @@ final class ConnectionCheck: NSObject {
                 case .failure:
                     answered.isSet = true
                     timeout.cancel()
-                    self.closeSocket(sendLeave: false)
+                    self.closeSocket(socket, sendLeave: false)
                     finish(.unreachable(reason: Str.reasonSignalingFailed))
                 case let .success(credentials):
                     answered.isSet = true
                     timeout.cancel()
-                    self.closeSocket(sendLeave: true)
+                    self.closeSocket(socket, sendLeave: true)
                     guard let credentials = credentials else {
                         finish(.unreachable(reason: Str.reasonNoTurn))
                         return
@@ -84,14 +91,18 @@ final class ConnectionCheck: NSObject {
         }
     }
 
+    /// Call on the main queue. The sockets close on the check's own queue.
     func cancel() {
         generation += 1
-        timeout?.cancel()
-        closeSocket(sendLeave: socket != nil)
-        for connection in connections {
-            connection.cancel()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.timeout?.cancel()
+            if let socket = self.socket { self.closeSocket(socket, sendLeave: true) }
+            for connection in self.connections {
+                connection.cancel()
+            }
+            self.connections.removeAll()
         }
-        connections.removeAll()
     }
 
     /// Reads binary messages until a JOIN_ACK (`.success(credentials or nil)`) or a socket failure.
@@ -110,8 +121,9 @@ final class ConnectionCheck: NSObject {
         }
     }
 
-    private func closeSocket(sendLeave: Bool) {
-        guard let socket = socket else { return }
+    /// Closes `target` if it is still the current socket; a superseded check's callbacks must not close its successor.
+    private func closeSocket(_ target: URLSessionWebSocketTask, sendLeave: Bool) {
+        guard let socket = socket, socket === target else { return }
         if sendLeave {
             let leave = SignalFrames.leave(timestampMs: UInt64(Date().timeIntervalSince1970 * 1000))
             socket.send(.data(leave)) { _ in socket.cancel(with: .normalClosure, reason: nil) }

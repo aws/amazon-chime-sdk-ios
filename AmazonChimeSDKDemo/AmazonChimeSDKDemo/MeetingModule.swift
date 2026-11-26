@@ -82,6 +82,8 @@ final class MeetingModule {
             ToastCenter.shared.show(Str.leaveToOpenLink, durationMs: 4000)
             return true
         }
+        // A meeting that has not started yet (device check, permission prompt) is abandoned for the new link.
+        if let pending = activeMeeting { discard(pending) }
         config.apply(queryItems: DemoConfig.queryItems(of: url))
         applyTheme()
         showJoin(focusName: true)

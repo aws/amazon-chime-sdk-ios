@@ -753,7 +753,7 @@ final class MeetingViewController: UIViewController {
             dialog = DialogViewController(title: Str.leaveTitle, body: Str.leaveBody, buttons: [
                 DialogButton(title: Str.cancel, style: .ghost),
                 DialogButton(title: Str.endForEveryone, style: .ghostDanger, identifier: "buttonEndConfirm") { [weak self] in
-                    self?.model.endForEveryone()
+                    self?.confirmLeave(endForm: true)
                 },
                 DialogButton(title: Str.leave, style: .danger, identifier: "buttonLeaveConfirm") { [weak self] in
                     self?.model.leave()
