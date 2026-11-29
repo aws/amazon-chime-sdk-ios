@@ -484,11 +484,14 @@ final class DemoConfig {
 
     // MARK: Writing
 
+    /// Persisted options compare against the stored value too, so picking a value a link applied still saves it.
     func set(_ key: OptionKey, _ value: OptionValue) {
-        guard values[key] != value else { return }
-        values[key] = value
         let spec = DemoOptions.spec(key)
-        if spec.persist {
+        let changed = values[key] != value
+        let persistChanged = spec.persist && (stored[key] ?? spec.defaultValue) != value
+        guard changed || persistChanged else { return }
+        values[key] = value
+        if persistChanged {
             if value == spec.defaultValue {
                 stored.removeValue(forKey: key)
             } else {
@@ -496,6 +499,7 @@ final class DemoConfig {
             }
             savePersisted()
         }
+        guard changed else { return }
         for listener in listeners.values {
             listener(key)
         }

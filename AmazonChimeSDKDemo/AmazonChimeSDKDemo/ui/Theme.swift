@@ -86,21 +86,39 @@ enum Metrics {
     static let dockHeight: CGFloat = 64
 }
 
+/// Text fonts follow Dynamic Type up to 1.6x their base size.
 enum Fonts {
+    static func scaled(_ font: UIFont) -> UIFont {
+        UIFontMetrics.default.scaledFont(for: font, maximumPointSize: font.pointSize * 1.6)
+    }
+
     static func body(_ size: CGFloat = 14, _ weight: UIFont.Weight = .regular) -> UIFont {
-        UIFont.systemFont(ofSize: size, weight: weight)
+        scaled(UIFont.systemFont(ofSize: size, weight: weight))
     }
 
     static func mono(_ size: CGFloat = 12) -> UIFont {
-        UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        scaled(UIFont.monospacedSystemFont(ofSize: size, weight: .regular))
     }
 
-    static let cardTitle = UIFont.systemFont(ofSize: 22, weight: .semibold)
-    static let dialogTitle = UIFont.systemFont(ofSize: 17, weight: .semibold)
-    static let fieldLabel = UIFont.systemFont(ofSize: 12, weight: .semibold)
-    static let help = UIFont.systemFont(ofSize: 11)
-    static let small = UIFont.systemFont(ofSize: 12)
-    static let sectionHeader = UIFont.systemFont(ofSize: 11, weight: .semibold)
+    static func digits(_ size: CGFloat = 12) -> UIFont {
+        scaled(UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular))
+    }
+
+    static func italic(_ size: CGFloat = 14) -> UIFont {
+        scaled(UIFont.italicSystemFont(ofSize: size))
+    }
+
+    /// Unscaled, for text sized to a fixed shape (avatar initials, count badges).
+    static func fixed(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> UIFont {
+        UIFont.systemFont(ofSize: size, weight: weight)
+    }
+
+    static var cardTitle: UIFont { body(22, .semibold) }
+    static var dialogTitle: UIFont { body(17, .semibold) }
+    static var fieldLabel: UIFont { body(12, .semibold) }
+    static var help: UIFont { body(11) }
+    static var small: UIFont { body(12) }
+    static var sectionHeader: UIFont { body(11, .semibold) }
 }
 
 /// SF Symbols for the Lucide names (spec 6.12). Every name falls back to an SF Symbols 1 glyph,
@@ -193,6 +211,7 @@ final class DemoButton: UIButton {
             }
         }
         titleLabel?.font = Fonts.body(large ? 15 : (small ? 12 : 14), .semibold)
+        titleLabel?.adjustsFontForContentSizeCategory = true
         titleLabel?.lineBreakMode = .byTruncatingTail
         layer.cornerRadius = Metrics.radiusM
         layer.borderWidth = (style == .ghost || style == .ghostDanger) ? 1 : 0
@@ -293,7 +312,7 @@ class CardView: UIView {
 final class BadgeLabel: UILabel {
     init(accent: Bool = false) {
         super.init(frame: .zero)
-        font = Fonts.body(11, .semibold)
+        font = Fonts.fixed(11, .semibold)
         textAlignment = .center
         textColor = accent ? .white : Palette.text
         backgroundColor = accent ? Palette.accentStrong : Palette.surfaceActive
@@ -495,6 +514,7 @@ final class SelectButton: UIControl {
         iconView.tintColor = Palette.textMuted
         iconView.contentMode = .center
         valueLabel.font = Fonts.body(16)
+        valueLabel.adjustsFontForContentSizeCategory = true
         valueLabel.textColor = Palette.text
         valueLabel.lineBreakMode = .byTruncatingTail
         chevron.image = (trailingRight ? Icon.chevronRight() : Icon.chevronDown())?.withRenderingMode(.alwaysTemplate)
@@ -551,6 +571,7 @@ final class PillLabel: UIView {
         layer.cornerRadius = Metrics.radiusM
         layer.borderWidth = 1
         label.font = Fonts.body(13)
+        label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         dot.layer.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
@@ -632,6 +653,7 @@ extension UILabel {
         let label = UILabel()
         label.text = text
         label.font = font
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = color
         label.numberOfLines = lines
         label.textAlignment = align
@@ -644,6 +666,7 @@ final class DemoTextField: UITextField {
     override init(frame: CGRect) {
         super.init(frame: frame)
         font = Fonts.body(16)
+        adjustsFontForContentSizeCategory = true
         textColor = Palette.text
         backgroundColor = Palette.surface
         layer.cornerRadius = Metrics.radiusS

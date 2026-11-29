@@ -116,7 +116,7 @@ final class MeetingViewController: UIViewController {
         info.tintColor = .white
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.text = model.meetingTitle
-        timerLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        timerLabel.font = Fonts.digits(12)
         let row = UIStackView(arrangedSubviews: [info, titleLabel, timerLabel])
         row.spacing = 6
         row.alignment = .center
@@ -311,6 +311,7 @@ final class MeetingViewController: UIViewController {
         picker.preferredExtension = AppConfiguration.broadcastBundleId
         picker.showsMicrophoneButton = false
         picker.alpha = 0.01
+        picker.isUserInteractionEnabled = false
         picker.isAccessibilityElement = false
         view.addSubview(picker)
         broadcastPicker = picker
@@ -343,14 +344,6 @@ final class MeetingViewController: UIViewController {
             renderConnection()
         case .timer, .started:
             timerLabel.text = MeetingClock.format(seconds: model.elapsedSeconds)
-        case .reaction, .hands, .chat, .transcript, .transcription, .metrics:
-            handleFeatureEvent(event)
-        }
-    }
-
-    /// Panels, reactions, chat and captions.
-    private func handleFeatureEvent(_ event: MeetingEvent) {
-        switch event {
         case let .reaction(_, emoji, sender):
             stage.floatReaction(emoji, sender: sender)
         case .hands:
@@ -370,8 +363,6 @@ final class MeetingViewController: UIViewController {
             if !model.transcriptionActive { panelHost.close(.transcript) }
         case .metrics:
             if panelHost.isOpen(.metrics) { metricsPanel.reload() }
-        default:
-            break
         }
     }
 
@@ -415,9 +406,12 @@ final class MeetingViewController: UIViewController {
     private func renderDock() {
         renderMic()
         let videoOn = model.isLocalVideoOn
-        cameraButton.setIcon(videoOn ? Icon.video(22) : Icon.videoOff(22), label: videoOn ? Str.stopVideo : Str.startVideo)
+        let effectOn = config.string(.backgroundEffect) != "none" && videoOn
+        let cameraLabel = videoOn ? Str.stopVideo : Str.startVideo
+        cameraButton.setIcon(videoOn ? Icon.video(22) : Icon.videoOff(22),
+                             label: effectOn ? Str.withBackgroundEffect(cameraLabel) : cameraLabel)
         cameraButton.setState(on: videoOn, enabled: !model.videoDisabled && !model.replicaDemoted)
-        cameraButton.showDot(config.string(.backgroundEffect) != "none" && videoOn)
+        cameraButton.showDot(effectOn)
         let sharing = isSharing
         shareButton.setIcon(sharing ? Icon.screenShareOff(22) : Icon.screenShare(22), label: sharing ? Str.stopShare : Str.share)
         shareButton.setState(on: sharing, enabled: !model.contentDisabled && !model.replicaDemoted)
@@ -537,15 +531,21 @@ final class MeetingViewController: UIViewController {
 
     /// The broadcast must start from `RPSystemBroadcastPickerView`; tap its button for the user.
     private func startBroadcast() {
+        let buttons = broadcastPicker?.subviews.compactMap { $0 as? UIButton } ?? []
+        guard !buttons.isEmpty else {
+            model.logger.error(msg: "[DEMO] The broadcast picker has no button to tap")
+            ToastCenter.shared.show(Str.screenShareUnavailable)
+            return
+        }
         model.screenShareModel.broadcastCaptureModel.isBlocked = false
-        guard let picker = broadcastPicker else { return }
-        for case let button as UIButton in picker.subviews {
+        for button in buttons {
             button.sendActions(for: .touchUpInside)
         }
     }
 
+    /// Meeting, Layout and View groups, then settings and developer rows, End meeting for everyone last.
     private func openMoreMenu() {
-        var items: [SheetItem] = []
+        var items: [SheetItem] = [.header(Str.meetingSection)]
         items.append(SheetItem.action(SheetAction(Str.meetingDetails, icon: Icon.info(), identifier: "menuMeetingDetails") { [weak self] in
             self?.showMeetingDetails()
         }))
@@ -561,10 +561,7 @@ final class MeetingViewController: UIViewController {
             }))
         }
         items.append(contentsOf: moreFeatureItems())
-        items.append(SheetItem.action(SheetAction(Str.endMeetingForEveryone, icon: Icon.phoneOff(16), destructive: true,
-                                                  identifier: "menuEndMeeting") { [weak self] in
-            self?.confirmLeave(endForm: true)
-        }))
+        items.append(contentsOf: moreCaptionItems())
         items.append(.separator)
         items.append(.header(Str.layout))
         let layouts: [(StageLayout, String, String, UIImage?)] = [
@@ -579,23 +576,20 @@ final class MeetingViewController: UIViewController {
             }))
         }
         items.append(.separator)
-        items.append(contentsOf: moreDeveloperItems())
+        items.append(.header(Str.viewSection))
+        items.append(contentsOf: moreViewItems())
+        items.append(.separator)
+        items.append(contentsOf: moreSettingsItems())
         items.append(SheetItem.action(SheetAction(Str.developerOptions, icon: Icon.code(), checked: config.bool(.developerMode)) { [weak self] in
             guard let self = self else { return }
             self.config.set(.developerMode, bool: !self.config.bool(.developerMode))
         }))
+        items.append(contentsOf: moreDeveloperItems())
         items.append(.separator)
-        items.append(contentsOf: moreCaptionItems())
-        items.append(SheetItem.action(SheetAction(model.selfViewHidden ? Str.showSelfView : Str.hideSelfView,
-                                                  icon: model.selfViewHidden ? Icon.eye() : Icon.eyeOff()) { [weak self] in
-            guard let self = self else { return }
-            self.model.selfViewHidden.toggle()
+        items.append(SheetItem.action(SheetAction(Str.endMeetingForEveryone, icon: Icon.phoneOff(16), destructive: true,
+                                                  identifier: "menuEndMeeting") { [weak self] in
+            self?.confirmLeave(endForm: true)
         }))
-        items.append(SheetItem.action(SheetAction(Str.videoOnlyStage, icon: Icon.video(16), checked: config.bool(.videoOnlyStage)) { [weak self] in
-            guard let self = self else { return }
-            self.config.set(.videoOnlyStage, bool: !self.config.bool(.videoOnlyStage))
-        }))
-        items.append(contentsOf: moreSettingsItems())
         SheetViewController.present(from: self, title: nil, items: items) { [weak self] in self?.scheduleAutoHide() }
     }
 
@@ -618,20 +612,48 @@ final class MeetingViewController: UIViewController {
         })]
     }
 
+    /// "Start live captions" while transcription is off; then "Show captions" toggles them here only.
     private func moreCaptionItems() -> [SheetItem] {
-        var items: [SheetItem] = [
+        guard model.transcriptionActive else {
+            return [SheetItem.action(SheetAction(Str.startLiveCaptions, detail: Str.startLiveCaptionsDescription, icon: Icon.captions(),
+                                                 enabled: !model.captionsStarting, identifier: "menuShowCaptions") { [weak self] in
+                self?.toggleCaptions()
+            })]
+        }
+        return [
             SheetItem.action(SheetAction(Str.showCaptions, icon: Icon.captions(), checked: model.captionsVisible,
-                                         enabled: !model.captionsStarting, identifier: "menuShowCaptions") { [weak self] in
+                                         identifier: "menuShowCaptions") { [weak self] in
                 self?.toggleCaptions()
             }),
-        ]
-        if model.transcriptionActive {
-            items.append(SheetItem.action(SheetAction(Str.stopTranscriptionForEveryone, icon: Icon.captionsOff(),
-                                                      identifier: "menuStopTranscription") { [weak self] in
+            SheetItem.action(SheetAction(Str.stopTranscriptionForEveryone, icon: Icon.captionsOff(),
+                                         identifier: "menuStopTranscription") { [weak self] in
                 self?.model.stopTranscription()
-            }))
-        }
-        return items
+            }),
+        ]
+    }
+
+    private func moreViewItems() -> [SheetItem] {
+        let incomingOff = model.incomingVideoPaused
+        return [
+            SheetItem.action(SheetAction(model.selfViewHidden ? Str.showSelfView : Str.hideSelfView,
+                                         icon: model.selfViewHidden ? Icon.eye() : Icon.eyeOff()) { [weak self] in
+                self?.model.selfViewHidden.toggle()
+            }),
+            SheetItem.action(SheetAction(Str.videoOnlyStage, icon: Icon.video(16), checked: config.bool(.videoOnlyStage)) { [weak self] in
+                guard let self = self else { return }
+                self.config.set(.videoOnlyStage, bool: !self.config.bool(.videoOnlyStage))
+            }),
+            SheetItem.action(SheetAction(incomingOff ? Str.turnOnIncomingVideo : Str.turnOffIncomingVideo,
+                                         icon: incomingOff ? Icon.video(16) : Icon.videoOff(16),
+                                         identifier: "menuIncomingVideo") { [weak self] in
+                guard let self = self else { return }
+                if self.model.incomingVideoPaused {
+                    self.model.turnOnIncomingVideo()
+                } else {
+                    self.model.turnOffIncomingVideo()
+                }
+            }),
+        ]
     }
 
     private func moreSettingsItems() -> [SheetItem] {
@@ -641,7 +663,7 @@ final class MeetingViewController: UIViewController {
         })]
     }
 
-    /// "Show captions": starts transcription when it is not running; off only hides captions here.
+    /// Starts transcription when it is not running; otherwise shows or hides captions here only.
     private func toggleCaptions() {
         if model.captionsVisible {
             model.hideCaptions()
@@ -675,13 +697,8 @@ final class MeetingViewController: UIViewController {
 
     /// Speaker routes, noise suppression and "Mute incoming audio" (the mic chevron menu on desktop).
     private func openAudioOptions() {
-        let current = model.activeAudioDevice?.label
         var items: [SheetItem] = [.header(Str.speaker)]
-        for device in model.audioDevices {
-            items.append(SheetItem.action(SheetAction(device.label, checked: device.label == current) { [weak self] in
-                self?.model.chooseAudioDevice(device)
-            }))
-        }
+        items.append(contentsOf: DeviceMenu.speakers(model) {})
         items.append(.separator)
         items.append(SheetItem.action(SheetAction(Str.noiseSuppression, detail: Str.noiseSuppressionDescription, icon: Icon.audioLines(),
                                                   checked: config.bool(.noiseSuppression), keepOpen: true) { [weak self] in
@@ -696,13 +713,7 @@ final class MeetingViewController: UIViewController {
     }
 
     private func openCameraOptions() {
-        let current = model.videoModel.currentCamera
-        var items: [SheetItem] = model.videoModel.cameras.map { device -> SheetItem in
-            SheetItem.action(SheetAction(VideoModel.label(of: device), checked: device.type == current?.type) { [weak self] in
-                self?.model.videoModel.selectCamera(device)
-                self?.stage.render()
-            })
-        }
+        var items = DeviceMenu.cameras(model.videoModel) { [weak self] _ in self?.stage.render() }
         items.append(.separator)
         items.append(SheetItem.action(SheetAction(Str.applyBackgroundEffects, icon: Icon.sparkles(16)) { [weak self] in
             self?.openBackgroundSettings()

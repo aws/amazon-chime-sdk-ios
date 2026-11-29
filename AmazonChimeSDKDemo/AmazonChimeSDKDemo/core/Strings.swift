@@ -49,10 +49,10 @@ enum Str {
     static let disconnectedFromMeeting = "You were disconnected"
     static let backToStart = "Back to start"
     static let rejoin = "Rejoin"
+    static let demoServerUnreachable = "Couldn't reach the demo server. Try again."
 
     // MARK: Device check
     static let readyToJoin = "Ready to join?"
-    static func joiningAs(_ meeting: String, _ name: String) -> String { "Joining \(meeting) as \(name)." }
     static let back = "Back"
     static let joinNow = "Join now"
     static let joining = "Joining"
@@ -74,6 +74,7 @@ enum Str {
     static let inputLevel = "Input level"
     static let testMicrophone = "Test microphone"
     static let testMicrophoneDescription = "Records 3 seconds and plays them back"
+    static let microphoneRouteNote = "Uses the audio route chosen under Speaker."
     static func micTestRecording(_ seconds: Int) -> String { "Recording, plays back in \(seconds) s" }
     static let playing = "Playing"
     static func micTestFailed(_ message: String) -> String { "Microphone test failed: \(message)" }
@@ -93,7 +94,7 @@ enum Str {
 
     // MARK: Connection check (spec 2.6)
     static let connectionChecking = "Verifying Network"
-    static let connectionReady = "Ready to Join!"
+    static let connectionReady = "Your connection is ready"
     static let connectionTcpOnly = "UDP is blocked, so audio and video will go over TCP, which can add delay."
     static let connectionBlockedAll = "Neither UDP nor TCP reaches the media servers. Allow UDP 3478 or TCP 443 to *.chime.aws."
     static func connectionNoSignaling(_ reason: String) -> String { "Could not reach the meeting: \(reason)." }
@@ -106,6 +107,7 @@ enum Str {
     static let unmute = "Unmute"
     static let startVideo = "Start video"
     static let stopVideo = "Stop video"
+    static func withBackgroundEffect(_ label: String) -> String { "\(label), background effect on" }
     static let share = "Share"
     static let stopShare = "Stop share"
     static let react = "React"
@@ -170,7 +172,9 @@ enum Str {
     static let resume = "Resume"
 
     // MARK: More menu
+    static let meetingSection = "Meeting"
     static let layout = "Layout"
+    static let viewSection = "View"
     static let layoutSpeaker = "Speaker"
     static let layoutSpeakerDescription = "Whoever is talking, large"
     static let layoutGallery = "Gallery"
@@ -181,6 +185,8 @@ enum Str {
     static let hideMediaMetrics = "Hide media metrics"
     static let developerOptions = "Show developer options"
     static let showCaptions = "Show captions"
+    static let startLiveCaptions = "Start live captions"
+    static let startLiveCaptionsDescription = "Starts live transcription for everyone in the meeting"
     static let stopTranscriptionForEveryone = "Stop transcription for everyone"
     static let videoOnlyStage = "Show only people with video"
     static let openSettings2 = "Open settings"
@@ -193,6 +199,7 @@ enum Str {
     static let shareDeviceScreen = "Share your screen"
     static let shareDeviceScreenDescription = "The system asks to start a broadcast"
     static let shareUnavailableSimulator = "Not available in the simulator"
+    static let screenShareUnavailable = "Screen sharing isn't available on this device."
 
     // MARK: iOS-only notices (no JS counterpart)
     static let leaveToOpenLink = "Leave the meeting to open a meeting link."
@@ -208,8 +215,7 @@ enum Str {
     static let you = "You"
 
     // MARK: Panels
-    static let participants = "Participants"
-    static let closeParticipants = "Close participants"
+    static let closePeople = "Close people"
     static let closeChat = "Close chat"
     static let closeTranscript = "Close transcript"
     static let closeMediaMetrics = "Close media metrics"
@@ -217,6 +223,7 @@ enum Str {
     static let messageEveryone = "Message everyone"
     static let send = "Send"
     static let newMessages = "New messages"
+    static let chatEmpty = "Messages go to everyone in the meeting and are gone when it ends."
     static let replicaCannotSend = "Promote to the primary meeting to send messages"
     static let connectionLost = "Connection lost"
     static let muted = "Muted"
@@ -246,6 +253,7 @@ enum Str {
     static let weakConnection = "Your connection is weak. Video quality may drop."
     static let weakConnectionStill = "Your connection is still weak. Turning off incoming video can help the audio."
     static let turnOffIncomingVideo = "Turn off incoming video"
+    static let turnOnIncomingVideo = "Turn on incoming video"
     static let incomingVideoOff = "Incoming video is off."
     static let cameraAvailable = "You can turn on your camera now."
     static let cameraAtCapacity = "Camera video is unavailable: the meeting is at capacity."

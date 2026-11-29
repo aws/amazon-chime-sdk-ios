@@ -73,7 +73,7 @@ final class SettingsViewController: UIViewController {
             tabRow.leadingAnchor.constraint(equalTo: tabScroll.contentLayoutGuide.leadingAnchor),
             tabRow.trailingAnchor.constraint(equalTo: tabScroll.contentLayoutGuide.trailingAnchor),
             tabRow.heightAnchor.constraint(equalTo: tabScroll.frameLayoutGuide.heightAnchor),
-            tabScroll.heightAnchor.constraint(equalToConstant: 40),
+            tabScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
         ])
 
         rows.axis = .vertical
@@ -169,6 +169,7 @@ final class SettingsViewController: UIViewController {
             let button = UIButton(type: .system)
             button.setTitle(group.label, for: .normal)
             button.titleLabel?.font = Fonts.body(14, group == tab ? .semibold : .regular)
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.setTitleColor(Palette.text, for: .normal)
             button.backgroundColor = group == tab ? Palette.surfaceActive : .clear
             button.layer.cornerRadius = Metrics.radiusS

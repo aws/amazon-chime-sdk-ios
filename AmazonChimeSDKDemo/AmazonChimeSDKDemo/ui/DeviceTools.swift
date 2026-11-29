@@ -6,6 +6,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 //
 
+import AmazonChimeSDK
 import AVFoundation
 import UIKit
 
@@ -180,5 +181,30 @@ final class TestTone {
         append(UInt32(byteCount))
         for sample in samples { append(sample) }
         return data
+    }
+}
+
+/// The speaker and camera lists of the device page and the meeting; each caller adds its own rows.
+enum DeviceMenu {
+    static func speakers(_ model: MeetingModel, chosen: @escaping () -> Void) -> [SheetItem] {
+        let current = model.selectedAudioDevice?.label ?? model.activeAudioDevice?.label
+        let items = model.audioDevices.map { device -> SheetItem in
+            SheetItem.action(SheetAction(device.label, checked: device.label == current) { [weak model] in
+                model?.chooseAudioDevice(device)
+                chosen()
+            })
+        }
+        return items.isEmpty ? [.note(Str.deviceSelectionUnavailable)] : items
+    }
+
+    static func cameras(_ videoModel: VideoModel, chosen: @escaping (MediaDevice) -> Void) -> [SheetItem] {
+        let current = videoModel.currentCamera
+        let items = videoModel.cameras.map { device -> SheetItem in
+            SheetItem.action(SheetAction(VideoModel.label(of: device), checked: device.type == current?.type) { [weak videoModel] in
+                videoModel?.selectCamera(device)
+                chosen(device)
+            })
+        }
+        return items.isEmpty ? [.note(Str.deviceSelectionUnavailable)] : items
     }
 }

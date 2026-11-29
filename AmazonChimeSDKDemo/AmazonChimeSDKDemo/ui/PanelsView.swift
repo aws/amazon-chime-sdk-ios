@@ -128,14 +128,14 @@ class PanelSection: UIView {
 final class PeoplePanel: PanelSection {
     private weak var model: MeetingModel?
     private let countBadge = BadgeLabel()
-    private let handBadge = UILabel.make(nil, font: Fonts.body(11, .semibold), color: Palette.text)
+    private let handBadge = UILabel.make(nil, font: Fonts.fixed(11, .semibold), color: Palette.text)
     private let scroll = UIScrollView()
     private let list = UIStackView()
     private var rows: [String: PeopleRow] = [:]
 
     init(model: MeetingModel) {
         self.model = model
-        super.init(title: Str.participants, closeLabel: Str.closeParticipants)
+        super.init(title: Str.people, closeLabel: Str.closePeople)
         header.insertArrangedSubview(countBadge, at: 1)
         handBadge.backgroundColor = UIColor(hex: 0xF5A524, alpha: 0.22)
         handBadge.layer.cornerRadius = 9
@@ -196,10 +196,11 @@ final class PeoplePanel: PanelSection {
 }
 
 final class PeopleRow: UIView {
-    private let avatar = UILabel.make(nil, font: Fonts.body(12, .bold), color: .white, align: .center)
+    private let avatar = UILabel.make(nil, font: Fonts.fixed(12, .bold), color: .white, align: .center)
     private let name = UILabel.make(nil, font: Fonts.body(14))
     private let hand = UIImageView(image: Icon.hand(16)?.withRenderingMode(.alwaysTemplate))
-    private let status = UIImageView()
+    private let signal = UIImageView()
+    private let mutedIcon = UIImageView(image: Icon.micOff(16)?.withRenderingMode(.alwaysTemplate))
     private let level = MicLevelIcon(size: 16)
 
     init() {
@@ -212,10 +213,13 @@ final class PeopleRow: UIView {
         name.lineBreakMode = .byTruncatingTail
         hand.tintColor = Palette.warning
         hand.accessibilityLabel = Str.handRaised
-        status.contentMode = .center
-        status.translatesAutoresizingMaskIntoConstraints = false
-        status.widthAnchor.constraint(equalToConstant: 20).isActive = true
-        let row = UIStackView(arrangedSubviews: [avatar, name, hand, status, level])
+        mutedIcon.tintColor = Palette.danger
+        for icon in [signal, mutedIcon] {
+            icon.contentMode = .center
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        }
+        let row = UIStackView(arrangedSubviews: [avatar, name, hand, signal, mutedIcon, level])
         row.spacing = 10
         row.alignment = .center
         name.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -226,7 +230,7 @@ final class PeopleRow: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Status priority: connection lost > weak > muted > speaking > live level.
+    /// Signal (lost or weak) and mute show side by side; the live level replaces the mute icon.
     func configure(entry: RosterEntry, isSelf: Bool, speaking: Bool) {
         let suffix = entry.isContent ? Str.contentSuffix : (isSelf ? Str.youSuffix : "")
         name.text = entry.name + suffix
@@ -235,32 +239,25 @@ final class PeopleRow: UIView {
         avatar.layer.borderWidth = speaking ? 2 : 0
         avatar.layer.borderColor = Palette.success.cgColor
         hand.isHidden = !entry.handRaised
-        var statusText: String
-        status.isHidden = false
-        level.isHidden = true
-        if entry.isContent {
-            status.isHidden = true
-            statusText = ""
-        } else if entry.signal == .none {
-            status.image = Icon.wifiOff(16)?.withRenderingMode(.alwaysTemplate)
-            status.tintColor = Palette.danger
-            statusText = Str.connectionLost
-        } else if entry.signal == .low {
-            status.image = Icon.wifiLow(16)?.withRenderingMode(.alwaysTemplate)
-            status.tintColor = Palette.warning
-            statusText = Str.weakConnectionShort
-        } else if entry.muted {
-            status.image = Icon.micOff(16)?.withRenderingMode(.alwaysTemplate)
-            status.tintColor = Palette.danger
-            statusText = Str.muted
-        } else {
-            status.isHidden = true
-            level.isHidden = false
+        var signalText = ""
+        signal.isHidden = entry.isContent || entry.signal == .high
+        if !signal.isHidden {
+            let lost = entry.signal == .none
+            signal.image = (lost ? Icon.wifiOff(16) : Icon.wifiLow(16))?.withRenderingMode(.alwaysTemplate)
+            signal.tintColor = lost ? Palette.danger : Palette.warning
+            signalText = lost ? Str.connectionLost : Str.weakConnectionShort
+        }
+        var micText = ""
+        mutedIcon.isHidden = entry.isContent || !entry.muted
+        level.isHidden = entry.isContent || entry.muted
+        if entry.muted && !entry.isContent {
+            micText = Str.muted
+        } else if !entry.isContent {
             level.setLevel(entry.level)
             level.outlineTint = speaking ? Palette.success : Palette.textMuted
-            statusText = speaking ? Str.speaking : Str.microphoneOn
+            micText = speaking ? Str.speaking : Str.microphoneOn
         }
-        accessibilityLabel = [name.text ?? "", entry.handRaised ? Str.handRaised : "", statusText]
+        accessibilityLabel = [name.text ?? "", entry.handRaised ? Str.handRaised : "", signalText, micText]
             .filter { !$0.isEmpty }.joined(separator: ", ")
         // The old demo's identifiers, kept for existing UI tests: "<name>" and "<name> Muted|Speaking|Not Speaking".
         accessibilityIdentifier = entry.muted ? "\(entry.name) Muted" : (speaking ? "\(entry.name) Speaking" : "\(entry.name) Not Speaking")
@@ -277,6 +274,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
     private let placeholder = UILabel.make(Str.messageEveryone, font: Fonts.body(16), color: Palette.textMuted)
     private let sendButton = IconButton(Icon.send(), label: Str.send, size: 40, tint: Palette.accent)
     private let newMessages = DemoButton(Str.newMessages, style: .primary, small: true, icon: Icon.chevronDown(12))
+    private let emptyLabel = UILabel.make(Str.chatEmpty, font: Fonts.small, color: Palette.textMuted, lines: 0, align: .center)
     private var composerHeight: NSLayoutConstraint?
     private var rendered = 0
     private var lastSender: String?
@@ -300,6 +298,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
         let border = UIView()
         border.backgroundColor = Palette.border
         composer.font = Fonts.body(16)
+        composer.adjustsFontForContentSizeCategory = true
         composer.textColor = Palette.text
         composer.backgroundColor = Palette.surface
         composer.layer.cornerRadius = Metrics.radiusS
@@ -315,9 +314,10 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
         newMessages.isHidden = true
         newMessages.layer.cornerRadius = 14
         newMessages.addAction(UIAction { [weak self] _ in self?.scrollToBottom(animated: true) }, for: .touchUpInside)
-        for view in [scroll, composerBar, border, composer, placeholder, sendButton, newMessages] as [UIView] {
+        for view in [scroll, composerBar, border, composer, placeholder, sendButton, newMessages, emptyLabel] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
         }
+        content.addSubview(emptyLabel)
         content.addSubview(composerBar)
         composerBar.addSubview(border)
         composerBar.addSubview(composer)
@@ -354,6 +354,9 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
             sendButton.bottomAnchor.constraint(equalTo: composer.bottomAnchor),
             newMessages.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             newMessages.bottomAnchor.constraint(equalTo: composerBar.topAnchor, constant: -12),
+            emptyLabel.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            emptyLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
         ])
         updateComposer()
     }
@@ -379,6 +382,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
         guard let model = model else { return }
         let nearBottom = scroll.contentOffset.y + scroll.bounds.height >= scroll.contentSize.height - 24
         let messages = model.chat
+        emptyLabel.isHidden = !messages.isEmpty
         guard rendered < messages.count else { return }
         var fromOthers = false
         for message in messages[rendered...] {
@@ -432,7 +436,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
         let out = NSMutableAttributedString()
         for span in ChatMarkup.parse(text) {
             var font = Fonts.body(14, span.bold ? .semibold : .regular)
-            if span.italic { font = UIFont.italicSystemFont(ofSize: 14) }
+            if span.italic { font = Fonts.italic(14) }
             if span.code { font = Fonts.mono(13) }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
             if let link = span.link, let url = URL(string: link) {

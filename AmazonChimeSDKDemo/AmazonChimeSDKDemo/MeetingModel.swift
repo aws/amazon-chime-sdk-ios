@@ -115,6 +115,8 @@ final class MeetingModel: NSObject {
     var layout: StageLayout = .speaker { didSet { replan() } }
     var selfViewHidden = false { didSet { replan() } }
     private(set) var incomingVideoPaused = false
+    /// Tiles paused by "Turn off incoming video" rather than from their own menu.
+    private var pausedByIncomingOff = Set<Int>()
 
     // Local state
     private(set) var isMuted = false
@@ -550,6 +552,7 @@ final class MeetingModel: NSObject {
         guard let tile = remoteTiles[attendeeId] else { return }
         if pausedByUser.contains(tile.tileId) {
             pausedByUser.remove(tile.tileId)
+            pausedByIncomingOff.remove(tile.tileId)
             audioVideo.resumeRemoteVideoTile(tileId: tile.tileId)
         } else {
             pausedByUser.insert(tile.tileId)
@@ -561,11 +564,23 @@ final class MeetingModel: NSObject {
     /// "Turn off incoming video": pauses every remote camera tile (content keeps playing), new ones too.
     func turnOffIncomingVideo() {
         incomingVideoPaused = true
-        for (id, tile) in remoteTiles where !AttendeeLook.isContent(attendeeId: id) {
+        for (id, tile) in remoteTiles where !AttendeeLook.isContent(attendeeId: id) && !pausedByUser.contains(tile.tileId) {
             pausedByUser.insert(tile.tileId)
+            pausedByIncomingOff.insert(tile.tileId)
             audioVideo.pauseRemoteVideoTile(tileId: tile.tileId)
         }
         toast(Str.incomingVideoOff, ms: 3000)
+        onEvent?(.stage)
+    }
+
+    /// Resumes the tiles "Turn off incoming video" paused; tiles paused from their own menu stay paused.
+    func turnOnIncomingVideo() {
+        incomingVideoPaused = false
+        for tileId in pausedByIncomingOff {
+            pausedByUser.remove(tileId)
+            audioVideo.resumeRemoteVideoTile(tileId: tileId)
+        }
+        pausedByIncomingOff.removeAll()
         onEvent?(.stage)
     }
 
@@ -1108,6 +1123,7 @@ extension MeetingModel: VideoTileObserver {
             remoteTiles[tileState.attendeeId] = tileState
             if incomingVideoPaused && !tileState.isContent {
                 pausedByUser.insert(tileState.tileId)
+                pausedByIncomingOff.insert(tileState.tileId)
                 audioVideo.pauseRemoteVideoTile(tileId: tileState.tileId)
             }
         }
@@ -1118,6 +1134,7 @@ extension MeetingModel: VideoTileObserver {
         logger.info(msg: "[DEMO] videoTileDidRemove \(tileState.tileId) \(tileState.attendeeId)")
         audioVideo.unbindVideoView(tileId: tileState.tileId)
         pausedByUser.remove(tileState.tileId)
+        pausedByIncomingOff.remove(tileState.tileId)
         pausedByPolicy.remove(tileState.tileId)
         if tileState.isLocalTile && !tileState.isContent {
             localTile = nil

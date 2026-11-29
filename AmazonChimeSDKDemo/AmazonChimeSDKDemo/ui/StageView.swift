@@ -283,14 +283,6 @@ final class StageView: UIView {
             UIView.addKeyframe(withRelativeStartTime: 0.6, relativeDuration: 0.4) { stack.alpha = 0 }
         }, completion: { _ in stack.removeFromSuperview() })
     }
-
-    func teardown() {
-        guard let model = model else { return }
-        for tile in tiles.values {
-            if let tileId = tile.boundTileId { model.unbind(tileId: tileId) }
-        }
-        tiles.removeAll()
-    }
 }
 
 /// One tile: video (bound render view) or camera-off avatar, with the nameplate overlay.
@@ -302,7 +294,7 @@ final class StageTileView: UIView {
     var onMenu: ((String) -> Void)?
 
     private let avatarCircle = UIView()
-    private let initialsLabel = UILabel.make(nil, font: Fonts.body(28, .semibold), color: .white, align: .center)
+    private let initialsLabel = UILabel.make(nil, font: Fonts.fixed(28, .semibold), color: .white, align: .center)
     private let avatarRing = UIView()
     private let gradient = CAGradientLayer()
     private let nameLabel = UILabel.make(nil, font: Fonts.body(13, .semibold), color: .white)
@@ -462,7 +454,7 @@ final class StageTileView: UIView {
                                     width: diameter, height: diameter)
         avatarCircle.layer.cornerRadius = diameter / 2
         initialsLabel.frame = avatarCircle.bounds
-        initialsLabel.font = Fonts.body(max(16, min(72, diameter * 0.38)), .semibold)
+        initialsLabel.font = Fonts.fixed(max(16, min(72, diameter * 0.38)), .semibold)
         let ring = diameter + 12
         avatarRing.frame = CGRect(x: avatarCircle.center.x - ring / 2, y: avatarCircle.center.y - ring / 2,
                                   width: ring, height: ring)

@@ -489,6 +489,7 @@ final class DeviceCheckViewController: UIViewController {
         micTester.onFailure = { message in ToastCenter.shared.show(message) }
 
         var items: [SheetItem] = [
+            .note(Str.microphoneRouteNote),
             SheetItem.action(SheetAction(Str.noiseSuppression, detail: Str.noiseSuppressionDescription, icon: Icon.audioLines(),
                                 checked: config.bool(.noiseSuppression), keepOpen: true) { [weak self] in
                     guard let self = self else { return }
@@ -507,17 +508,7 @@ final class DeviceCheckViewController: UIViewController {
     }
 
     private func openSpeakerMenu() {
-        let devices = model.audioDevices
-        let current = model.selectedAudioDevice?.label ?? model.activeAudioDevice?.label
-        var items: [SheetItem] = devices.map { device -> SheetItem in
-            SheetItem.action(SheetAction(device.label, checked: device.label == current) { [weak self] in
-                self?.model.chooseAudioDevice(device)
-                self?.refreshPickers()
-            })
-        }
-        if items.isEmpty {
-            items.append(SheetItem.note(Str.deviceSelectionUnavailable))
-        }
+        var items = DeviceMenu.speakers(model) { [weak self] in self?.refreshPickers() }
         items.append(.separator)
         let tone = SheetRow(action: SheetAction(Str.playTestSound, detail: Str.playTestSoundDescription, icon: Icon.play(),
                                                 handler: {})) { [weak self] row in
@@ -534,18 +525,9 @@ final class DeviceCheckViewController: UIViewController {
     }
 
     private func openCameraMenu() {
-        let cameras = model.videoModel.cameras
-        let current = model.videoModel.currentCamera
-        var items: [SheetItem] = cameras.map { device -> SheetItem in
-            SheetItem.action(SheetAction(VideoModel.label(of: device), checked: device.type == current?.type) { [weak self] in
-                guard let self = self else { return }
-                self.model.videoModel.selectCamera(device)
-                self.config.remember("device.videoInput", device.type.description)
-                self.refreshPickers()
-            })
-        }
-        if items.isEmpty {
-            items.append(SheetItem.note(Str.deviceSelectionUnavailable))
+        let items = DeviceMenu.cameras(model.videoModel) { [weak self] device in
+            self?.config.remember("device.videoInput", device.type.description)
+            self?.refreshPickers()
         }
         SheetViewController.present(from: self, title: Str.camera, items: items)
     }

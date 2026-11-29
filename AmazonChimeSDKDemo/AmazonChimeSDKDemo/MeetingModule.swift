@@ -22,7 +22,9 @@ final class MeetingModule {
     let root = RootViewController()
     private(set) var activeMeeting: MeetingModel?
     private var meetings: [UUID: MeetingModel] = [:]
-    private var lastLeft: (title: String, model: MeetingModel, wasMuted: Bool, wasVideoOn: Bool)?
+    /// What Rejoin needs from the meeting just left.
+    private var lastLeft: (title: String, selfName: String, chimeMeetingId: String, joinResponse: JoinMeetingResponse,
+                           wasMuted: Bool, wasVideoOn: Bool)?
     private var configToken: UUID?
 
     static func shared() -> MeetingModule {
@@ -194,18 +196,21 @@ final class MeetingModule {
 
     private func meetingEnded(_ model: MeetingModel, reason: LeaveReason) {
         meetings[model.uuid] = nil
+        permissionHandled.remove(model.uuid)
         if activeMeeting === model { activeMeeting = nil }
         if case let .failedToJoin(message) = reason {
             showFailed(title: Str.unableToJoin, body: Str.unableToJoinBody, error: message)
             return
         }
-        lastLeft = (model.meetingTitle, model, model.isMuted, model.isLocalVideoOn)
+        lastLeft = (model.meetingTitle, model.selfName, model.chimeMeetingId, model.joinResponse,
+                    model.isMuted, model.isLocalVideoOn)
         showLeft(reason: reason, meeting: model.meetingTitle)
     }
 
     private func discard(_ model: MeetingModel) {
         model.videoModel.teardown()
         meetings[model.uuid] = nil
+        permissionHandled.remove(model.uuid)
         if activeMeeting === model { activeMeeting = nil }
     }
 
@@ -236,27 +241,33 @@ final class MeetingModule {
 
     /// Looks the meeting up first; gone -> "The meeting has ended"; else rejoins in place, reusing the
     /// attendee when the meeting ID is unchanged, skipping the device page and restoring mute and camera.
+    /// A failed lookup keeps this screen so Rejoin can be tried again.
     private func rejoin(from screen: StatusCardViewController) {
         guard let last = lastLeft else { return }
         screen.setButtonsEnabled(false)
         let api = self.api
         api.lookup(last.title) { [weak self] lookup in
             guard let self = self else { return }
-            guard let lookup = lookup, lookup.exists else {
+            guard let lookup = lookup else {
+                screen.setButtonsEnabled(true)
+                ToastCenter.shared.show(Str.demoServerUnreachable)
+                return
+            }
+            guard lookup.exists else {
                 self.showLeft(reason: .ended, meeting: last.title)
                 return
             }
             let rejoinWith: (JoinMeetingResponse) -> Void = { response in
-                let model = MeetingModel(meetingTitle: last.title, selfName: last.model.selfName, config: self.config,
+                let model = MeetingModel(meetingTitle: last.title, selfName: last.selfName, config: self.config,
                                          api: api, joinResponse: response)
                 self.meetings[model.uuid] = model
                 self.enterMeeting(model, muted: last.wasMuted, cameraOn: last.wasVideoOn)
             }
-            if lookup.meetingId == last.model.chimeMeetingId {
-                rejoinWith(last.model.joinResponse)
+            if lookup.meetingId == last.chimeMeetingId {
+                rejoinWith(last.joinResponse)
                 return
             }
-            let request = JoinRequest.from(config: self.config.snapshot, meeting: last.title, name: last.model.selfName,
+            let request = JoinRequest.from(config: self.config.snapshot, meeting: last.title, name: last.selfName,
                                            region: lookup.mediaRegion ?? self.config.region)
             api.join(request) { result in
                 switch result {

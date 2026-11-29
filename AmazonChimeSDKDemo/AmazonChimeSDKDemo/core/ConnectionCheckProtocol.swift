@@ -208,7 +208,8 @@ struct TurnUri: Equatable {
     let port: UInt16
     let transport: Transport
 
-    /// `turn:host:port?transport=udp`, `turns:host:443?transport=tcp`. `turns:` or `transport=tcp` is TCP.
+    /// `turn:host:port?transport=udp`, `turns:host:443?transport=tcp`, `turn:[::1]:3478`. `turns:` or
+    /// `transport=tcp` is TCP. An IPv6 host comes back without its brackets.
     static func parse(_ uri: String) -> TurnUri? {
         guard let colon = uri.firstIndex(of: ":") else { return nil }
         let scheme = String(uri[..<colon]).lowercased()
@@ -218,7 +219,15 @@ struct TurnUri: Equatable {
         let query = rest.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
         var host = hostPort
         var port: UInt16 = scheme == "turns" ? 443 : 3478
-        if let last = hostPort.lastIndex(of: ":"), let parsed = UInt16(hostPort[hostPort.index(after: last)...]) {
+        if hostPort.hasPrefix("[") {
+            guard let close = hostPort.firstIndex(of: "]") else { return nil }
+            host = String(hostPort[hostPort.index(after: hostPort.startIndex) ..< close])
+            let after = hostPort[hostPort.index(after: close)...]
+            if !after.isEmpty {
+                guard after.hasPrefix(":"), let parsed = UInt16(after.dropFirst()) else { return nil }
+                port = parsed
+            }
+        } else if let last = hostPort.lastIndex(of: ":"), let parsed = UInt16(hostPort[hostPort.index(after: last)...]) {
             host = String(hostPort[..<last])
             port = parsed
         }
