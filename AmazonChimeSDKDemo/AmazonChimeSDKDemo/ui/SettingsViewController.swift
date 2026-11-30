@@ -15,18 +15,18 @@ import UIKit
 final class SettingsViewController: UIViewController {
     private let config: DemoConfig
     private weak var meeting: MeetingModel?
-    private var tab: OptionGroup
+    private var currentGroup: OptionGroup
     private let tabRow = UIStackView()
     private let rows = UIStackView()
     private let scroll = UIScrollView()
     private let developerSwitch = UISwitch()
     private var token: UUID?
-    private var editing = false
+    private var editingText = false
 
     init(config: DemoConfig, meeting: MeetingModel?, initialTab: OptionGroup) {
         self.config = config
         self.meeting = meeting
-        tab = initialTab
+        currentGroup = initialTab
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
     }
@@ -45,7 +45,7 @@ final class SettingsViewController: UIViewController {
         overrideUserInterfaceStyle = MeetingModule.shared().root.overrideUserInterfaceStyle
         buildLayout()
         token = config.addListener { [weak self] key in
-            guard let self = self, !self.editing else { return }
+            guard let self = self, !self.editingText else { return }
             if key == .theme {
                 self.overrideUserInterfaceStyle = MeetingModule.shared().root.overrideUserInterfaceStyle
             }
@@ -163,31 +163,31 @@ final class SettingsViewController: UIViewController {
     private func render() {
         developerSwitch.isOn = config.bool(.developerMode)
         let tabs = visibleTabs()
-        if !tabs.contains(tab) { tab = .general }
+        if !tabs.contains(currentGroup) { currentGroup = .general }
         tabRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for group in tabs {
             let button = UIButton(type: .system)
             button.setTitle(group.label, for: .normal)
-            button.titleLabel?.font = Fonts.body(14, group == tab ? .semibold : .regular)
+            button.titleLabel?.font = Fonts.body(14, group == currentGroup ? .semibold : .regular)
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.setTitleColor(Palette.text, for: .normal)
-            button.backgroundColor = group == tab ? Palette.surfaceActive : .clear
+            button.backgroundColor = group == currentGroup ? Palette.surfaceActive : .clear
             button.layer.cornerRadius = Metrics.radiusS
             button.contentEdgeInsets = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
-            button.accessibilityTraits = group == tab ? [.button, .selected] : .button
+            button.accessibilityTraits = group == currentGroup ? [.button, .selected] : .button
             button.accessibilityIdentifier = "settingsTab\(group.rawValue)"
             button.addAction(UIAction { [weak self] _ in
-                self?.tab = group
+                self?.currentGroup = group
                 self?.render()
             }, for: .touchUpInside)
             tabRow.addArrangedSubview(button)
         }
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for view in contributedRows(tab) {
+        for view in contributedRows(currentGroup) {
             rows.addArrangedSubview(view)
         }
         // Rows without a section (live first, then join / create), then titled sections, in schema order.
-        let specs = DemoOptions.all.filter { $0.group == tab && visible($0) }
+        let specs = DemoOptions.all.filter { $0.group == currentGroup && visible($0) }
         let unsectioned = specs.filter { $0.section == nil }
         for spec in unsectioned.filter({ $0.applies == .live }) + unsectioned.filter({ $0.applies != .live }) {
             rows.addArrangedSubview(row(for: spec))
@@ -208,7 +208,7 @@ final class SettingsViewController: UIViewController {
                 }
             }
         }
-        if tab == .general {
+        if currentGroup == .general {
             rows.addArrangedSubview(generalActions())
         }
     }
@@ -415,10 +415,10 @@ final class SettingsViewController: UIViewController {
         if numeric {
             field.widthAnchor.constraint(equalToConstant: 140).isActive = true
         }
-        field.addAction(UIAction { [weak self] _ in self?.editing = true }, for: .editingDidBegin)
+        field.addAction(UIAction { [weak self] _ in self?.editingText = true }, for: .editingDidBegin)
         let commit = UIAction { [weak self, weak field] _ in
             guard let self = self, let field = field else { return }
-            self.editing = false
+            self.editingText = false
             let raw = (field.text ?? "").trimmingCharacters(in: .whitespaces)
             if let value = spec.parse(raw) {
                 self.config.set(spec.key, value)
