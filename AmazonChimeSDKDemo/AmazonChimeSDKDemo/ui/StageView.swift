@@ -10,12 +10,14 @@ import AmazonChimeSDK
 import UIKit
 
 /// The stage (spec 3.4): video and avatar tiles laid out by `StagePlan` (featured / side tiles,
-/// floating self tile in a 1:1 call, equal grid), pagination arrows and the empty state.
+/// floating self tile in a 1:1 call, equal grid), pagination arrows and the empty state. It fills the
+/// screen; the floating self tile, arrows and each tile's nameplate and buttons stay inside the safe
+/// area and above the dock.
 final class StageView: UIView {
     weak var model: MeetingModel?
     var onTileMenu: ((String) -> Void)?
     var onEmptyTap: (() -> Void)?
-    /// Extra bottom inset while the dock covers the stage.
+    /// The height the dock covers at the bottom (0 while it is hidden).
     var bottomInset: CGFloat = 0 { didSet { setNeedsLayout() } }
     var showAttendeeIds = false
 
@@ -32,6 +34,7 @@ final class StageView: UIView {
         clipsToBounds = true
         scroll.showsVerticalScrollIndicator = false
         scroll.alwaysBounceVertical = false
+        scroll.contentInsetAdjustmentBehavior = .never
         addSubview(scroll)
         let icon = UIImageView(image: Icon.users(40)?.withRenderingMode(.alwaysTemplate))
         icon.tintColor = Palette.textMuted
@@ -68,6 +71,19 @@ final class StageView: UIView {
     }
 
     var isCompact: Bool { traitCollection.horizontalSizeClass == .compact || bounds.width <= 600 }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    /// Where overlays may go: inside the safe area and above the dock.
+    private var overlayArea: CGRect {
+        let safe = safeAreaInsets
+        let bottom = min(bounds.height - bottomInset, bounds.height - safe.bottom)
+        return CGRect(x: safe.left, y: safe.top, width: max(0, bounds.width - safe.left - safe.right),
+                      height: max(0, bottom - safe.top))
+    }
 
     // MARK: Render
 
@@ -168,6 +184,7 @@ final class StageView: UIView {
         var frames: [String: CGRect] = [:]
         var contentHeight = area.height
         var pipId: String?
+        let overlay = overlayArea
 
         switch plan.arrangement {
         case .alone:
@@ -233,25 +250,28 @@ final class StageView: UIView {
                 let width = min(280, max(120, area.width * 0.28))
                 let portrait = area.height > area.width
                 let height = portrait ? width * 4 / 3 : width * 9 / 16
-                tile.frame = CGRect(x: area.width - width - 10, y: area.height - height - 10, width: width, height: height)
+                tile.frame = CGRect(x: overlay.maxX - width - 10, y: overlay.maxY - height - 10, width: width, height: height)
                 tile.cornerRadius = Metrics.radiusS
                 tile.layer.shadowOpacity = 0.35
+                tile.overlayInsets = .zero
                 tile.isHidden = false
                 bringSubviewToFront(tile)
             } else if let frame = frames[id] {
                 if tile.superview !== scroll { scroll.addSubview(tile) }
                 tile.layer.shadowOpacity = 0
                 tile.frame = frame
+                tile.overlayInsets = UIEdgeInsets(top: max(0, overlay.minY - frame.minY), left: max(0, overlay.minX - frame.minX),
+                                                  bottom: max(0, frame.maxY - overlay.maxY), right: max(0, frame.maxX - overlay.maxX))
                 tile.isHidden = false
             } else {
                 tile.isHidden = true
             }
         }
-        let emptySize = emptyState.systemLayoutSizeFitting(CGSize(width: area.width - 48, height: area.height))
-        emptyState.frame = CGRect(x: (area.width - emptySize.width) / 2, y: (area.height - emptySize.height) / 2,
+        let emptySize = emptyState.systemLayoutSizeFitting(CGSize(width: max(0, overlay.width - 48), height: overlay.height))
+        emptyState.frame = CGRect(x: overlay.midX - emptySize.width / 2, y: overlay.midY - emptySize.height / 2,
                                   width: emptySize.width, height: emptySize.height)
-        prevButton.frame = CGRect(x: 8, y: area.height / 2 - 32, width: 36, height: 64)
-        nextButton.frame = CGRect(x: area.width - 44, y: area.height / 2 - 32, width: 36, height: 64)
+        prevButton.frame = CGRect(x: overlay.minX + 8, y: overlay.midY - 32, width: 36, height: 64)
+        nextButton.frame = CGRect(x: overlay.maxX - 44, y: overlay.midY - 32, width: 36, height: 64)
         bringSubviewToFront(prevButton)
         bringSubviewToFront(nextButton)
     }
@@ -268,13 +288,14 @@ final class StageView: UIView {
         stack.isUserInteractionEnabled = false
         stack.isAccessibilityElement = false
         let size = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        let x = bounds.width * CGFloat.random(in: 0.1 ... 0.9) - size.width / 2
-        let bottom = bounds.height - bottomInset - 8
+        let overlay = overlayArea
+        let x = overlay.minX + overlay.width * CGFloat.random(in: 0.1 ... 0.9) - size.width / 2
+        let bottom = overlay.maxY - 8
         stack.frame = CGRect(x: x, y: bottom - size.height, width: size.width, height: size.height)
         stack.alpha = 0
         stack.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
         addSubview(stack)
-        let rise = (bounds.height - bottomInset) * 0.6
+        let rise = overlay.height * 0.6
         UIView.animateKeyframes(withDuration: 2.6, delay: 0, options: [.calculationModeCubic], animations: {
             UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.1) { stack.alpha = 1 }
             UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 1) {
@@ -310,6 +331,18 @@ final class StageTileView: UIView {
         didSet { layer.cornerRadius = cornerRadius; contentClip.layer.cornerRadius = cornerRadius }
     }
     private let contentClip = UIView()
+    /// The tile minus the parts under the status bar, home indicator or dock: nameplate and buttons go here.
+    private let chromeGuide = UILayoutGuide()
+    private var chromeEdges: [NSLayoutConstraint] = []
+    var overlayInsets: UIEdgeInsets = .zero {
+        didSet {
+            guard overlayInsets != oldValue, chromeEdges.count == 4 else { return }
+            chromeEdges[0].constant = overlayInsets.top
+            chromeEdges[1].constant = overlayInsets.left
+            chromeEdges[2].constant = -overlayInsets.bottom
+            chromeEdges[3].constant = -overlayInsets.right
+        }
+    }
 
     init(attendeeId: String) {
         self.attendeeId = attendeeId
@@ -357,17 +390,25 @@ final class StageTileView: UIView {
             self.onMenu?(self.attendeeId)
         }, for: .touchUpInside)
         addSubview(menuButton)
+        addLayoutGuide(chromeGuide)
+        chromeEdges = [
+            chromeGuide.topAnchor.constraint(equalTo: topAnchor),
+            chromeGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+            chromeGuide.bottomAnchor.constraint(equalTo: bottomAnchor),
+            chromeGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ]
+        NSLayoutConstraint.activate(chromeEdges)
         NSLayoutConstraint.activate([
-            plate.leadingAnchor.constraint(equalTo: contentClip.leadingAnchor, constant: 8),
-            plate.trailingAnchor.constraint(lessThanOrEqualTo: contentClip.trailingAnchor, constant: -8),
-            plate.bottomAnchor.constraint(equalTo: contentClip.bottomAnchor, constant: -8),
-            reactionLabel.topAnchor.constraint(equalTo: contentClip.topAnchor, constant: 8),
-            reactionLabel.trailingAnchor.constraint(equalTo: contentClip.trailingAnchor, constant: -44),
-            idLabel.topAnchor.constraint(equalTo: contentClip.topAnchor, constant: 6),
-            idLabel.leadingAnchor.constraint(equalTo: contentClip.leadingAnchor, constant: 8),
+            plate.leadingAnchor.constraint(equalTo: chromeGuide.leadingAnchor, constant: 8),
+            plate.trailingAnchor.constraint(lessThanOrEqualTo: chromeGuide.trailingAnchor, constant: -8),
+            plate.bottomAnchor.constraint(equalTo: chromeGuide.bottomAnchor, constant: -8),
+            reactionLabel.topAnchor.constraint(equalTo: chromeGuide.topAnchor, constant: 8),
+            reactionLabel.trailingAnchor.constraint(equalTo: chromeGuide.trailingAnchor, constant: -44),
+            idLabel.topAnchor.constraint(equalTo: chromeGuide.topAnchor, constant: 6),
+            idLabel.leadingAnchor.constraint(equalTo: chromeGuide.leadingAnchor, constant: 8),
             idLabel.trailingAnchor.constraint(lessThanOrEqualTo: reactionLabel.leadingAnchor, constant: -4),
-            menuButton.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            menuButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            menuButton.topAnchor.constraint(equalTo: chromeGuide.topAnchor, constant: 6),
+            menuButton.trailingAnchor.constraint(equalTo: chromeGuide.trailingAnchor, constant: -6),
             menuButton.widthAnchor.constraint(equalToConstant: 28),
             menuButton.heightAnchor.constraint(equalToConstant: 28),
         ])

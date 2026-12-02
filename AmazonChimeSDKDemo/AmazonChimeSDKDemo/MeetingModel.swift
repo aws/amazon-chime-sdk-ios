@@ -148,7 +148,7 @@ final class MeetingModel: NSObject {
     private(set) var transcriptionActive = false
     private(set) var captionsStarting = false
     var captionsVisible = false
-    private(set) var metrics: [(String, String)] = []
+    private(set) var metricHistory = MetricHistory()
 
     // Replica / promotion
     let primaryExternalMeetingId: String
@@ -1223,8 +1223,54 @@ extension MeetingModel: MetricsObserver {
         }
         let pairs = observable.map { ("\($0.key.description)", "\($0.value)") }.sorted { $0.0 < $1.0 }
         logger.debug(debugFunction: { "Media metrics received: {" + pairs.map { "\($0.0)=\($0.1)" }.joined(separator: ", ") + "}" })
-        self.metrics = pairs
+        var sample: [String: Double] = [:]
+        for (metric, value) in observable {
+            sample[metric.description] = MetricHistory.number(value)
+        }
+        metricHistory.append(sample)
         onEvent?(.metrics)
+    }
+}
+
+/// The last 60 samples of every media metric, one per metrics callback (about one a second), nil
+/// where a callback did not carry the metric. It keeps filling while the metrics panel is closed.
+struct MetricHistory {
+    static let capacity = 60
+    private var rings: [String: [Double?]] = [:]
+    private var everSeen: Set<String> = []
+    /// Samples per metric so far, at most `capacity`.
+    private(set) var length = 0
+
+    mutating func append(_ sample: [String: Double]) {
+        length = min(MetricHistory.capacity, length + 1)
+        for name in Set(rings.keys).union(sample.keys) {
+            var ring = rings[name] ?? Array(repeating: nil, count: length - 1)
+            ring.append(sample[name])
+            if ring.count > length {
+                ring.removeFirst(ring.count - length)
+            }
+            rings[name] = ring
+        }
+        everSeen.formUnion(sample.keys)
+    }
+
+    func samples(_ name: String) -> [Double?] {
+        rings[name] ?? Array(repeating: nil, count: length)
+    }
+
+    /// The metric had a value at least once in this meeting.
+    func hasData(_ name: String) -> Bool { everSeen.contains(name) }
+
+    static func number(_ value: Any) -> Double? {
+        let number: Double?
+        if let double = value as? Double {
+            number = double
+        } else if let int = value as? Int {
+            number = Double(int)
+        } else {
+            number = Double("\(value)")
+        }
+        return number.flatMap { $0.isFinite ? $0 : nil }
     }
 }
 

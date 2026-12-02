@@ -10,8 +10,9 @@ import AmazonChimeSDK
 import AVFoundation
 import UIKit
 
-/// "Ready to join?" (`#flow-devices`): camera preview with mic / camera / background toggles, the
-/// Microphone, Speaker and Camera pickers, device problem lines, Back / Join now.
+/// The device check (`#flow-devices`): camera preview with mic / camera / background toggles, the
+/// Microphone, Speaker, Camera and Background effect pickers, device problem lines, and a footer with the
+/// connection status, Back and Join now.
 final class DeviceCheckViewController: UIViewController {
     private let model: MeetingModel
     private let config: DemoConfig
@@ -20,6 +21,7 @@ final class DeviceCheckViewController: UIViewController {
 
     private let preview = DefaultVideoRenderView()
     private let previewFrame = UIView()
+    private let previewWrap = UIView()
     private let placeholder = UIStackView()
     private let placeholderLabel = UILabel.make(Str.cameraIsOff, font: Fonts.body(14), color: Palette.tileFg, align: .center)
     private let micToggle = RoundToggle()
@@ -49,7 +51,8 @@ final class DeviceCheckViewController: UIViewController {
     private var cameraOn: Bool
     private var cameraProblemState: VideoModel.CameraProblem?
     private var joining = false
-    private var previewHeight: NSLayoutConstraint?
+    private var previewAspect: NSLayoutConstraint?
+    private var previewWidthPerHeight: CGFloat = 0
 
     init(model: MeetingModel, config: DemoConfig) {
         self.model = model
@@ -101,13 +104,16 @@ final class DeviceCheckViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // Phones use the camera's own (portrait) aspect, at most half the screen high.
-        let width = previewFrame.bounds.width
+        // The camera's own aspect (portrait on a portrait phone).
         let format = model.videoModel.camera.format
         let ratio = CGFloat(max(format.width, format.height)) / CGFloat(max(1, min(format.width, format.height)))
-        let portrait = view.bounds.height > view.bounds.width
-        let wanted = portrait ? width * ratio : width / ratio
-        previewHeight?.constant = min(wanted, view.bounds.height * 0.5)
+        let widthPerHeight = view.bounds.height > view.bounds.width ? 1 / ratio : ratio
+        guard abs(widthPerHeight - previewWidthPerHeight) > 0.001 else { return }
+        previewWidthPerHeight = widthPerHeight
+        previewAspect?.isActive = false
+        let aspect = previewFrame.widthAnchor.constraint(equalTo: previewFrame.heightAnchor, multiplier: widthPerHeight)
+        aspect.isActive = true
+        previewAspect = aspect
     }
 
     // MARK: Layout
@@ -132,8 +138,6 @@ final class DeviceCheckViewController: UIViewController {
             bar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
-        let title = UILabel.make(Str.readyToJoin, font: Fonts.cardTitle, lines: 0)
-        title.accessibilityTraits = .header
         let subtitle = UILabel()
         subtitle.numberOfLines = 0
         subtitle.attributedText = joiningText()
@@ -159,10 +163,20 @@ final class DeviceCheckViewController: UIViewController {
         toggles.spacing = Metrics.space2
         toggles.translatesAutoresizingMaskIntoConstraints = false
         previewFrame.addSubview(toggles)
-        let height = previewFrame.heightAnchor.constraint(equalToConstant: 300)
-        previewHeight = height
+        // The preview takes the height the column leaves (all four device rows on screen), between 160 pt
+        // and its full-width size capped at half the screen; it narrows to keep its aspect.
+        previewWrap.addSubview(previewFrame)
+        previewFrame.translatesAutoresizingMaskIntoConstraints = false
+        let fullWidth = previewFrame.widthAnchor.constraint(equalTo: previewWrap.widthAnchor)
+        fullWidth.priority = .defaultLow
+        let minimum = previewFrame.heightAnchor.constraint(greaterThanOrEqualToConstant: 160)
+        minimum.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            height,
+            previewFrame.topAnchor.constraint(equalTo: previewWrap.topAnchor),
+            previewFrame.bottomAnchor.constraint(equalTo: previewWrap.bottomAnchor),
+            previewFrame.centerXAnchor.constraint(equalTo: previewWrap.centerXAnchor),
+            previewFrame.widthAnchor.constraint(lessThanOrEqualTo: previewWrap.widthAnchor),
+            minimum, fullWidth,
             placeholder.centerXAnchor.constraint(equalTo: previewFrame.centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: previewFrame.centerYAnchor),
             toggles.centerXAnchor.constraint(equalTo: previewFrame.centerXAnchor),
@@ -175,11 +189,11 @@ final class DeviceCheckViewController: UIViewController {
         micProblem.onAction = { Permissions.openAppSettings() }
         cameraProblem.onAction = { Permissions.openAppSettings() }
 
-        let column = UIStackView(arrangedSubviews: [title, subtitle, previewFrame])
+        let column = UIStackView(arrangedSubviews: [subtitle, previewWrap])
         column.axis = .vertical
         column.spacing = Metrics.space3
         column.setCustomSpacing(Metrics.space4, after: subtitle)
-        column.setCustomSpacing(Metrics.space5, after: previewFrame)
+        column.setCustomSpacing(Metrics.space5, after: previewWrap)
         for row in pickerRows() {
             column.addArrangedSubview(row)
         }
@@ -188,14 +202,21 @@ final class DeviceCheckViewController: UIViewController {
         let maxWidth = column.widthAnchor.constraint(lessThanOrEqualToConstant: 560)
         let fill = column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -2 * Metrics.space4)
         fill.priority = .defaultHigh
+        // Below the labels' compression resistance, so only the preview gives way; on a screen too short
+        // for the 160 pt preview the column scrolls.
+        let fitScreen = column.heightAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor,
+                                                       constant: -2 * Metrics.space4)
+        fitScreen.priority = UILayoutPriority(700)
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: Metrics.space4),
             column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -Metrics.space4),
             column.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
-            maxWidth, fill,
+            maxWidth, fill, fitScreen,
+            previewFrame.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, multiplier: 0.5),
         ])
 
-        // Sticky bottom bar: Back + Join now, then the status line slot and the progress strip.
+        // Sticky footer: the connection status on the left, Back and Join now on the right, then the
+        // progress strip.
         let border = UIView()
         border.backgroundColor = Palette.border
         border.translatesAutoresizingMaskIntoConstraints = false
@@ -204,13 +225,18 @@ final class DeviceCheckViewController: UIViewController {
         joinButton.accessibilityIdentifier = "buttonJoin"
         joinButton.accessibilityLabel = Str.joinNow
         joinButton.addAction(UIAction { [weak self] _ in self?.join() }, for: .touchUpInside)
-        let buttons = UIStackView(arrangedSubviews: [UIView(), backButton, joinButton])
-        buttons.spacing = Metrics.space2
-        let barColumn = UIStackView(arrangedSubviews: [buttons])
+        for button in [backButton, joinButton] {
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        buildConnectionStatus()
+        let footer = UIStackView(arrangedSubviews: [connectionLine, backButton, joinButton])
+        footer.spacing = Metrics.space2
+        footer.alignment = .center
+        footer.setCustomSpacing(Metrics.space3, after: connectionLine)
+        let barColumn = UIStackView(arrangedSubviews: [footer, progress])
         barColumn.axis = .vertical
         barColumn.spacing = Metrics.space2
-        addStatusRows(to: barColumn)
-        barColumn.addArrangedSubview(progress)
         barColumn.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(barColumn)
         NSLayoutConstraint.activate([
@@ -261,22 +287,27 @@ final class DeviceCheckViewController: UIViewController {
         return rows
     }
 
-    /// The connection check's status line under Join now.
-    private func addStatusRows(to column: UIStackView) {
+    /// The connection check's status, left of Back: small text, at most two lines, the remaining width.
+    private func buildConnectionStatus() {
         connectionSpinner.color = Palette.textMuted
         connectionSpinner.hidesWhenStopped = true
         connectionSpinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+        connectionSpinner.setContentHuggingPriority(.required, for: .horizontal)
         connectionIcon.contentMode = .center
         connectionIcon.setContentHuggingPriority(.required, for: .horizontal)
+        connectionLabel.numberOfLines = 2
+        connectionLabel.lineBreakMode = .byTruncatingTail
+        connectionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         connectionLine.addArrangedSubview(connectionSpinner)
         connectionLine.addArrangedSubview(connectionIcon)
         connectionLine.addArrangedSubview(connectionLabel)
         connectionLine.spacing = 6
         connectionLine.alignment = .center
+        connectionLine.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        connectionLine.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         connectionLine.isAccessibilityElement = true
         connectionLine.accessibilityTraits = .updatesFrequently
         connectionLine.accessibilityIdentifier = "textConnectionStatus"
-        column.addArrangedSubview(connectionLine)
     }
 
     // MARK: Connection check
@@ -552,7 +583,11 @@ final class DeviceCheckViewController: UIViewController {
         joining = true
         // Its signaling socket uses this attendee's join token: close it before audio starts.
         connectionCheck.cancel()
-        connectionLine.isHidden = true
+        // The footer keeps the status slot so Back and Join now stay put.
+        connectionSpinner.stopAnimating()
+        connectionIcon.isHidden = true
+        connectionLabel.text = nil
+        connectionLine.isAccessibilityElement = false
         joinButton.isEnabled = false
         backButton.isEnabled = false
         progress.setRunning(true, label: Str.joining)

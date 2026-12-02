@@ -100,8 +100,8 @@ enum Fonts {
         scaled(UIFont.monospacedSystemFont(ofSize: size, weight: .regular))
     }
 
-    static func digits(_ size: CGFloat = 12) -> UIFont {
-        scaled(UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular))
+    static func digits(_ size: CGFloat = 12, _ weight: UIFont.Weight = .regular) -> UIFont {
+        scaled(UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight))
     }
 
     static func italic(_ size: CGFloat = 14) -> UIFont {

@@ -126,13 +126,21 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         continueButton.addAction(UIAction { [weak self] _ in self?.submit() }, for: .touchUpInside)
         settingsButton.accessibilityLabel = Str.settings
         settingsButton.accessibilityIdentifier = "buttonSettings"
-        settingsButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        settingsButton.contentEdgeInsets = .zero
+        settingsButton.imageEdgeInsets = .zero
+        settingsButton.setContentHuggingPriority(.required, for: .horizontal)
         settingsButton.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
             MeetingModule.shared().presentSettings(from: self)
         }, for: .touchUpInside)
         let actions = UIStackView(arrangedSubviews: [continueButton, settingsButton])
         actions.spacing = Metrics.space2
+        actions.alignment = .center
+        // A square as tall as Continue, the gear centred both ways.
+        NSLayoutConstraint.activate([
+            settingsButton.heightAnchor.constraint(equalTo: continueButton.heightAnchor),
+            settingsButton.widthAnchor.constraint(equalTo: settingsButton.heightAnchor),
+        ])
 
         let column = UIStackView(arrangedSubviews: [
             titleLabel,

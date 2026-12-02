@@ -25,7 +25,7 @@ final class MeetingViewController: UIViewController {
     private let reactButton = DockButton(kind: .feature)
     private let peopleButton = DockButton(kind: .feature)
     private let chatButton = DockButton(kind: .feature)
-    private let panelHost = PanelHost()
+    private lazy var panelHost = PanelHost(sheet: isCompact)
     private lazy var peoplePanel = PeoplePanel(model: model)
     private lazy var chatPanel = ChatPanel(model: model)
     private lazy var transcriptPanel = TranscriptPanel(model: model)
@@ -44,6 +44,8 @@ final class MeetingViewController: UIViewController {
     private var dockHidden = false
     private var hideWork: DispatchWorkItem?
     private var dockBottom: NSLayoutConstraint?
+    private var sheetTop: NSLayoutConstraint?
+    private var panelAboveKeyboard: NSLayoutConstraint?
     private var configToken: UUID?
     private var broadcastPicker: UIView?
 
@@ -72,6 +74,8 @@ final class MeetingViewController: UIViewController {
         buildDock()
         buildPanels()
         buildBroadcastPicker()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         model.onEvent = { [weak self] event in self?.handle(event) }
         configToken = config.addListener { [weak self] key in self?.configChanged(key) }
         stage.model = model
@@ -89,22 +93,17 @@ final class MeetingViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        stage.bottomInset = dockHidden ? 0 : dock.bounds.height - view.safeAreaInsets.bottom
+        stage.bottomInset = dockHidden ? 0 : dock.bounds.height
     }
 
     private var isCompact: Bool { traitCollection.horizontalSizeClass == .compact }
 
     // MARK: Layout
 
+    /// Edge to edge, under the status bar and the home indicator; the dock floats over its bottom edge.
     private func buildStage() {
         view.addSubview(stage)
-        stage.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            stage.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            stage.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            stage.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            stage.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-        ])
+        stage.pinEdges(to: view)
         stage.accessibilityIdentifier = "stage"
     }
 
@@ -255,7 +254,8 @@ final class MeetingViewController: UIViewController {
         return [micButton, cameraButton, shareButton, reactButton, peopleButton, chatButton, moreButton, leaveButton]
     }
 
-    /// The side panel fills the stage above the dock on phones; a 340 pt card on the right otherwise.
+    /// Phones: a bottom sheet over the lower two thirds, above the dock (and above the keyboard, as far
+    /// up as the top safe area). Tablets: a 340 pt card on the right above the dock.
     private func buildPanels() {
         panelHost.register(.people, peoplePanel)
         panelHost.register(.chat, chatPanel)
@@ -264,29 +264,60 @@ final class MeetingViewController: UIViewController {
         panelHost.onChange = { [weak self] in self?.panelsChanged() }
         view.insertSubview(panelHost, belowSubview: dock)
         panelHost.translatesAutoresizingMaskIntoConstraints = false
-        let fullWidth = panelHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
-        fullWidth.priority = isCompact ? .required : .defaultLow
-        let cardWidth = panelHost.widthAnchor.constraint(equalToConstant: 340)
-        cardWidth.priority = isCompact ? .defaultLow : .required
-        NSLayoutConstraint.activate([
-            panelHost.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+        let aboveKeyboard = panelHost.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
+        panelAboveKeyboard = aboveKeyboard
+        let low = panelHost.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        low.priority = .defaultHigh
+        var constraints = [
             panelHost.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            panelHost.bottomAnchor.constraint(equalTo: dock.topAnchor),
-            fullWidth, cardWidth,
-        ])
-        if !isCompact {
-            panelHost.layer.cornerRadius = Metrics.radiusL
+            panelHost.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor),
+            panelHost.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor),
+            aboveKeyboard, low,
+        ]
+        if panelHost.isSheet {
+            let topThird = UILayoutGuide()
+            view.addLayoutGuide(topThird)
+            let top = panelHost.topAnchor.constraint(equalTo: topThird.bottomAnchor)
+            top.priority = UILayoutPriority(999)
+            sheetTop = top
+            constraints += [
+                topThird.topAnchor.constraint(equalTo: view.topAnchor),
+                topThird.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 1.0 / 3),
+                panelHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+                top,
+            ]
+        } else {
+            constraints += [
+                panelHost.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+                panelHost.widthAnchor.constraint(equalToConstant: 340),
+            ]
         }
+        NSLayoutConstraint.activate(constraints)
         captionsBar.addAction(UIAction { [weak self] _ in self?.togglePanel(.transcript, forceOpen: true) }, for: .touchUpInside)
         view.insertSubview(captionsBar, belowSubview: panelHost)
         captionsBar.translatesAutoresizingMaskIntoConstraints = false
         let captionsWidth = captionsBar.widthAnchor.constraint(lessThanOrEqualToConstant: 900)
+        // Above the dock while it shows, else above the home indicator.
+        let captionsLow = captionsBar.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        captionsLow.priority = .defaultLow
         NSLayoutConstraint.activate([
             captionsBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            captionsBar.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -12),
+            captionsBar.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor, constant: -12),
+            captionsBar.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            captionsLow,
             captionsBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
             captionsWidth,
         ])
+    }
+
+    /// Chat: the panel's bottom rides on the keyboard; the sheet keeps its height, up to the top safe area.
+    @objc private func keyboardChanged(_ notification: Notification) {
+        guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let overlap = max(0, view.bounds.maxY - view.convert(frame, from: nil).minY)
+        panelAboveKeyboard?.constant = -overlap
+        sheetTop?.constant = -max(0, overlap - dock.bounds.height)
+        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : duration) { self.view.layoutIfNeeded() }
     }
 
     private func togglePanel(_ kind: PanelKind, forceOpen: Bool = false) {
@@ -493,7 +524,7 @@ final class MeetingViewController: UIViewController {
         UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2) {
             self.titlePill.alpha = hidden ? 0 : 1
             self.view.layoutIfNeeded()
-            self.stage.bottomInset = hidden ? 0 : self.dock.bounds.height - self.view.safeAreaInsets.bottom
+            self.stage.bottomInset = hidden ? 0 : self.dock.bounds.height
             self.stage.layoutIfNeeded()
         }
         setNeedsUpdateOfHomeIndicatorAutoHidden()
@@ -602,7 +633,7 @@ final class MeetingViewController: UIViewController {
         })]
     }
 
-    /// Developer mode: the plain media metrics list.
+    /// Developer mode: the media metrics charts.
     private func moreDeveloperItems() -> [SheetItem] {
         guard config.bool(.developerMode) else { return [] }
         let open = panelHost.isOpen(.metrics)

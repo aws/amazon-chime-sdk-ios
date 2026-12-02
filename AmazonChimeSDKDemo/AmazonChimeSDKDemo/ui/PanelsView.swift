@@ -9,46 +9,92 @@
 import AmazonChimeSDK
 import UIKit
 
-// The side panel (spec 3.5): People, Chat and Transcript stack (several open at once, equal heights);
-// Media metrics takes the panel alone. On phones it fills the stage above the dock.
+// Panels (spec 3.5). Phones: one panel at a time in a bottom sheet over the lower two thirds, above
+// the dock. Tablets: a side panel where People, Chat and Transcript stack (equal heights) and Media
+// metrics takes the panel alone.
 
 enum PanelKind: CaseIterable {
     case people, chat, transcript, metrics
 }
 
 final class PanelHost: UIView {
+    let isSheet: Bool
     private let stack = UIStackView()
+    private let grabber = UIView()
     private(set) var open: [PanelKind] = []
     private var sections: [PanelKind: PanelSection] = [:]
+    private var onScreen = false
     var onChange: (() -> Void)?
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(sheet: Bool) {
+        isSheet = sheet
+        super.init(frame: .zero)
         backgroundColor = Palette.bgElevated
-        stack.axis = .vertical
-        stack.distribution = .fillEqually
-        addSubview(stack)
-        stack.pinEdges(to: self)
-        isHidden = true
         layer.borderWidth = 1
         layer.borderColor = Palette.border.resolvedColor(with: traitCollection).cgColor
+        layer.cornerRadius = Metrics.radiusL
+        stack.axis = .vertical
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        if sheet {
+            layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            let handle = UIView()
+            handle.backgroundColor = Palette.controlOff
+            handle.layer.cornerRadius = 2.5
+            handle.isUserInteractionEnabled = false
+            handle.translatesAutoresizingMaskIntoConstraints = false
+            grabber.addSubview(handle)
+            grabber.translatesAutoresizingMaskIntoConstraints = false
+            grabber.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
+            addSubview(grabber)
+            NSLayoutConstraint.activate([
+                grabber.topAnchor.constraint(equalTo: topAnchor),
+                grabber.leadingAnchor.constraint(equalTo: leadingAnchor),
+                grabber.trailingAnchor.constraint(equalTo: trailingAnchor),
+                grabber.heightAnchor.constraint(equalToConstant: 16),
+                handle.centerXAnchor.constraint(equalTo: grabber.centerXAnchor),
+                handle.topAnchor.constraint(equalTo: grabber.topAnchor, constant: 7),
+                handle.widthAnchor.constraint(equalToConstant: 36),
+                handle.heightAnchor.constraint(equalToConstant: 5),
+                stack.topAnchor.constraint(equalTo: grabber.bottomAnchor),
+            ])
+            accessibilityIdentifier = "panelSheet"
+            accessibilityViewIsModal = true
+        } else {
+            stack.topAnchor.constraint(equalTo: topAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        layer.borderColor = Palette.border.resolvedColor(with: traitCollection).cgColor
+    }
+
     func register(_ kind: PanelKind, _ section: PanelSection) {
         sections[kind] = section
         section.onClose = { [weak self] in self?.toggle(kind) }
+        if isSheet {
+            section.header.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
+        }
     }
 
     func isOpen(_ kind: PanelKind) -> Bool { open.contains(kind) }
 
-    /// Media metrics alone; the others close it and stack together.
+    /// The sheet switches to the tapped panel; the side panel stacks them, Media metrics alone.
     func toggle(_ kind: PanelKind) {
         if let index = open.firstIndex(of: kind) {
             open.remove(at: index)
-        } else if kind == .metrics {
-            open = [.metrics]
+        } else if kind == .metrics || isSheet {
+            open = [kind]
         } else {
             open.removeAll { $0 == .metrics }
             open.append(kind)
@@ -60,17 +106,102 @@ final class PanelHost: UIView {
         if isOpen(kind) { toggle(kind) }
     }
 
+    func closeAll() {
+        guard !open.isEmpty else { return }
+        open = []
+        render()
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        guard !open.isEmpty else { return false }
+        closeAll()
+        return true
+    }
+
     private func render() {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for kind in PanelKind.allCases where open.contains(kind) {
-            if let section = sections[kind] {
-                stack.addArrangedSubview(section)
-                section.didOpen()
+        if !open.isEmpty {
+            stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for kind in PanelKind.allCases where open.contains(kind) {
+                if let section = sections[kind] {
+                    section.divider.isHidden = stack.arrangedSubviews.isEmpty
+                    stack.addArrangedSubview(section)
+                    section.didOpen()
+                }
             }
         }
-        isHidden = open.isEmpty
+        if !open.isEmpty && !onScreen {
+            onScreen = true
+            present()
+        } else if open.isEmpty && onScreen {
+            onScreen = false
+            dismissSheet()
+        }
         onChange?()
-        UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first)
+        UIAccessibility.post(notification: .screenChanged, argument: open.isEmpty ? nil : stack.arrangedSubviews.first)
+    }
+
+    // MARK: Sheet motion: about 250 ms ease-out up and down; a fade with Reduce Motion.
+
+    private func present() {
+        isHidden = false
+        guard isSheet else { return }
+        superview?.layoutIfNeeded()
+        if UIAccessibility.isReduceMotionEnabled {
+            transform = .identity
+            alpha = 0
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState]) { self.alpha = 1 }
+        } else {
+            alpha = 1
+            transform = CGAffineTransform(translationX: 0, y: bounds.height)
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.transform = .identity
+            }
+        }
+    }
+
+    private func dismissSheet() {
+        guard isSheet else {
+            finishClosing()
+            return
+        }
+        let fade = UIAccessibility.isReduceMotionEnabled
+        UIView.animate(withDuration: fade ? 0.2 : 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            if fade {
+                self.alpha = 0
+            } else {
+                self.transform = CGAffineTransform(translationX: 0, y: self.bounds.height)
+            }
+        }, completion: { _ in
+            if !self.onScreen { self.finishClosing() }
+        })
+    }
+
+    private func finishClosing() {
+        isHidden = true
+        transform = .identity
+        alpha = 1
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    }
+
+    /// Swiping the handle or a header down drags the sheet; far or fast enough closes it.
+    @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+        guard isSheet, onScreen else { return }
+        let distance = max(0, pan.translation(in: superview).y)
+        switch pan.state {
+        case .changed:
+            transform = CGAffineTransform(translationX: 0, y: distance)
+        case .ended, .cancelled:
+            let fling = pan.velocity(in: superview).y > 700
+            if pan.state == .ended && (distance > bounds.height * 0.25 || fling) {
+                closeAll()
+            } else {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                    self.transform = .identity
+                }
+            }
+        default:
+            break
+        }
     }
 }
 
@@ -79,6 +210,8 @@ class PanelSection: UIView {
     let titleLabel = UILabel.make(nil, font: Fonts.body(14, .semibold))
     let header = UIStackView()
     let content = UIView()
+    /// The line between stacked side-panel sections.
+    let divider = UIView()
     var onClose: (() -> Void)?
 
     init(title: String, closeLabel: String) {
@@ -96,7 +229,6 @@ class PanelSection: UIView {
         header.addArrangedSubview(close)
         header.translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
-        let divider = UIView()
         divider.backgroundColor = Palette.border
         divider.translatesAutoresizingMaskIntoConstraints = false
         addSubview(divider)
@@ -551,49 +683,313 @@ final class TranscriptPanel: PanelSection {
 
 // MARK: Media metrics (developer mode)
 
-/// The SDK's metrics as a plain sorted list (charts are not in round 1). Row identifiers
-/// `<metric> metric` / `<metric> value` match the old Metrics tab for the Device Farm scripts.
+/// One chart: series are (legend label, SDK `ObservableMetric` name); `scale` converts the SDK unit
+/// (bps to kbps); the axis maximum never drops below `floor`.
+struct ChartSpec {
+    let title: String
+    let unit: String
+    let series: [(label: String, metric: String)]
+    let floor: Double
+    var scale: Double = 1
+    /// Shown only once one of its metrics had a sample.
+    var needsData = false
+}
+
+enum MetricsTab: Int, CaseIterable {
+    case network, audio, video
+
+    var title: String {
+        switch self {
+        case .network: return Str.metricsNetwork
+        case .audio: return Str.metricsAudio
+        case .video: return Str.metricsVideo
+        }
+    }
+
+    var charts: [ChartSpec] {
+        switch self {
+        case .network:
+            return [
+                ChartSpec(title: Str.chartBandwidth, unit: Str.unitKbps,
+                          series: [(Str.seriesSend, "videoAvailableSendBandwidth"), (Str.seriesReceive, "videoAvailableReceiveBandwidth")],
+                          floor: 100, scale: 0.001),
+                ChartSpec(title: Str.chartRoundTrip, unit: Str.unitMs,
+                          series: [(Str.seriesVideo, "videoSendRttMs"), (Str.seriesAudio, "audioRttMs")], floor: 50),
+            ]
+        case .audio:
+            return [
+                ChartSpec(title: Str.chartPacketLoss, unit: Str.unitPercent,
+                          series: [(Str.seriesSent, "audioSendPacketLossPercent"), (Str.seriesReceived, "audioReceivePacketLossPercent")],
+                          floor: 2),
+                ChartSpec(title: Str.chartJitter, unit: Str.unitMs,
+                          series: [(Str.seriesSent, "audioSendJitterMs"), (Str.seriesReceived, "audioReceiveJitterMs")], floor: 20),
+            ]
+        case .video:
+            return [
+                ChartSpec(title: Str.chartBitrate, unit: Str.unitKbps,
+                          series: [(Str.seriesSent, "videoSendBitrate"), (Str.seriesReceived, "videoReceiveBitrate")],
+                          floor: 100, scale: 0.001),
+                ChartSpec(title: Str.chartFrameRate, unit: Str.unitFps, series: [(Str.seriesSent, "videoSendFps")], floor: 15),
+                ChartSpec(title: Str.chartPacketLoss, unit: Str.unitPercent,
+                          series: [(Str.seriesSent, "videoSendPacketLossPercent"), (Str.seriesReceived, "videoReceivePacketLossPercent")],
+                          floor: 2),
+                ChartSpec(title: Str.chartContentShareBitrate, unit: Str.unitKbps,
+                          series: [(Str.seriesSent, "contentShareVideoSendBitrate")], floor: 100, scale: 0.001, needsData: true),
+            ]
+        }
+    }
+}
+
+enum ChartScale {
+    /// The smallest of 1, 2, 5 x 10^n at or above `max(value, floor)`.
+    static func axisMax(_ value: Double, floor: Double) -> Double {
+        let target = max(value, floor)
+        guard target > 0, target.isFinite else { return max(1, floor) }
+        let magnitude = pow(10, log10(target).rounded(.down))
+        for step in [1.0, 2, 5] where step * magnitude >= target {
+            return step * magnitude
+        }
+        return 10 * magnitude
+    }
+
+    /// At or above 100: an integer; below: one decimal, without a trailing ".0".
+    static func format(_ value: Double) -> String {
+        if value >= 100 { return String(Int(value.rounded())) }
+        let tenths = (value * 10).rounded()
+        if tenths.truncatingRemainder(dividingBy: 10) == 0 { return String(Int(tenths / 10)) }
+        return String(format: "%.1f", tenths / 10)
+    }
+}
+
+/// Network, Audio and Video tabs of chart cards. Only the shown tab draws; the model keeps the
+/// samples while the panel or a tab is hidden.
 final class MetricsPanel: PanelSection {
     private weak var model: MeetingModel?
+    private let tabControl = UISegmentedControl(items: MetricsTab.allCases.map { $0.title })
     private let scroll = UIScrollView()
     private let list = UIStackView()
+    private var cards: [MetricsTab: [ChartCard]] = [:]
+    private var shownTab = MetricsTab.network
 
     init(model: MeetingModel) {
         self.model = model
         super.init(title: Str.mediaMetrics, closeLabel: Str.closeMediaMetrics)
+        tabControl.selectedSegmentIndex = shownTab.rawValue
+        tabControl.selectedSegmentTintColor = Palette.accentStrong
+        tabControl.setTitleTextAttributes([.foregroundColor: Palette.accentContrast, .font: Fonts.body(13, .semibold)], for: .selected)
+        tabControl.setTitleTextAttributes([.foregroundColor: Palette.text, .font: Fonts.body(13)], for: .normal)
+        tabControl.accessibilityIdentifier = "metricsTabs"
+        tabControl.addAction(UIAction { [weak self] _ in self?.tabChanged() }, for: .valueChanged)
+        for tab in MetricsTab.allCases {
+            cards[tab] = tab.charts.map { ChartCard(spec: $0) }
+        }
         list.axis = .vertical
-        list.spacing = 6
-        content.addSubview(scroll)
-        scroll.pinEdges(to: content)
-        scroll.addSubview(list)
+        list.spacing = Metrics.space3
+        tabControl.translatesAutoresizingMaskIntoConstraints = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
         list.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(tabControl)
+        content.addSubview(scroll)
+        scroll.addSubview(list)
         NSLayoutConstraint.activate([
-            list.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
-            list.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -8),
-            list.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 14),
-            list.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -14),
+            tabControl.topAnchor.constraint(equalTo: content.topAnchor, constant: 4),
+            tabControl.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            tabControl.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            scroll.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: Metrics.space3),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            list.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            list.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -Metrics.space3),
+            list.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 12),
+            list.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -12),
         ])
+        showTab(shownTab)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func didOpen() { reload() }
 
+    private func tabChanged() {
+        showTab(MetricsTab(rawValue: tabControl.selectedSegmentIndex) ?? .network)
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+    }
+
+    private func showTab(_ tab: MetricsTab) {
+        shownTab = tab
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for card in cards[tab] ?? [] {
+            list.addArrangedSubview(card)
+        }
+        reload()
+    }
+
+    /// Redraws the shown tab from the model's history.
     func reload() {
         guard let model = model else { return }
-        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if model.metrics.isEmpty {
-            list.addArrangedSubview(UILabel.make(Str.noMetricsYet, font: Fonts.small, color: Palette.textMuted))
-            return
+        let history = model.metricHistory
+        for card in cards[shownTab] ?? [] {
+            card.isHidden = card.spec.needsData && !card.spec.series.contains { history.hasData($0.metric) }
+            if !card.isHidden {
+                card.render(history)
+            }
         }
-        for (name, value) in model.metrics {
-            let key = UILabel.make(name, font: Fonts.mono(12), color: Palette.textMuted)
-            key.accessibilityIdentifier = "\(name) metric"
-            let text = UILabel.make(value, font: Fonts.mono(12), align: .right)
-            text.accessibilityIdentifier = "\(name) value"
-            let row = UIStackView(arrangedSubviews: [key, text])
-            row.spacing = Metrics.space3
-            list.addArrangedSubview(row)
+    }
+}
+
+/// `.chart`: "<Title> (<unit>)" and "<axis max> max", a 64 pt plot, then a legend of swatch, series
+/// and latest value. One accessibility element: "<Title>, <unit>: <series> <latest>, ...".
+final class ChartCard: UIView {
+    let spec: ChartSpec
+    private let maxLabel = UILabel.make(nil, font: Fonts.digits(12), color: Palette.textMuted, align: .right)
+    private let plot = LineChartView()
+    private var valueLabels: [UILabel] = []
+
+    init(spec: ChartSpec) {
+        self.spec = spec
+        super.init(frame: .zero)
+        backgroundColor = Palette.bg
+        layer.cornerRadius = Metrics.radiusM
+        layer.borderWidth = 1
+        let titleLabel = UILabel.make(Str.chartTitle(spec.title, unit: spec.unit), font: Fonts.body(12, .semibold))
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        maxLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let header = UIStackView(arrangedSubviews: [titleLabel, maxLabel])
+        header.spacing = Metrics.space2
+        header.alignment = .firstBaseline
+        plot.colors = spec.series.indices.map { ChartCard.color($0) }
+        plot.translatesAutoresizingMaskIntoConstraints = false
+        plot.heightAnchor.constraint(equalToConstant: 64).isActive = true
+        let legend = UIStackView()
+        legend.spacing = Metrics.space3
+        legend.alignment = .center
+        for (index, series) in spec.series.enumerated() {
+            let swatch = UIView()
+            swatch.backgroundColor = ChartCard.color(index)
+            swatch.layer.cornerRadius = 1.5
+            swatch.translatesAutoresizingMaskIntoConstraints = false
+            swatch.widthAnchor.constraint(equalToConstant: 10).isActive = true
+            swatch.heightAnchor.constraint(equalToConstant: 3).isActive = true
+            let name = UILabel.make(series.label, font: Fonts.small, color: Palette.textMuted)
+            let value = UILabel.make(Str.noValue, font: Fonts.digits(12, .semibold))
+            value.accessibilityIdentifier = "chart-\(spec.title)-\(series.label)"
+            valueLabels.append(value)
+            let item = UIStackView(arrangedSubviews: [swatch, name, value])
+            item.spacing = 5
+            item.alignment = .center
+            legend.addArrangedSubview(item)
+        }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        legend.addArrangedSubview(spacer)
+        let column = UIStackView(arrangedSubviews: [header, plot, legend])
+        column.axis = .vertical
+        column.spacing = 4
+        column.setCustomSpacing(6, after: plot)
+        addSubview(column)
+        column.pinEdges(to: self, insets: UIEdgeInsets(top: Metrics.space2, left: Metrics.space3,
+                                                       bottom: Metrics.space3, right: Metrics.space3))
+        isAccessibilityElement = true
+        accessibilityTraits = [.image, .updatesFrequently]
+        accessibilityIdentifier = "chart-\(spec.title)"
+        updateBorder()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Series 0 accent, 1 success, 2 warning.
+    static func color(_ index: Int) -> UIColor {
+        [Palette.accent, Palette.success, Palette.warning][index % 3]
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateBorder()
+    }
+
+    private func updateBorder() {
+        layer.borderColor = Palette.border.resolvedColor(with: traitCollection).cgColor
+    }
+
+    func render(_ history: MetricHistory) {
+        let samples = spec.series.map { series in history.samples(series.metric).map { $0.map { $0 * spec.scale } } }
+        let largest = samples.joined().compactMap { $0 }.max() ?? 0
+        let axisMax = ChartScale.axisMax(largest, floor: spec.floor)
+        maxLabel.text = Str.chartMax(ChartScale.format(axisMax))
+        plot.axisMax = axisMax
+        plot.samples = samples
+        var spoken: [String] = []
+        for (index, series) in spec.series.enumerated() {
+            let text = samples[index].last.flatMap { $0 }.map { ChartScale.format($0) } ?? Str.noValue
+            valueLabels[index].text = text
+            spoken.append("\(series.label) \(text)")
+        }
+        accessibilityLabel = Str.chartSummary(spec.title, unit: spec.unit, values: spoken)
+    }
+}
+
+/// The plot (`ui/LineChart.ts`): the last `MetricHistory.capacity` samples, newest at the right edge,
+/// a dashed grid line at half height, 2 pt lines with round joins; a missing sample breaks the line and
+/// values above the axis maximum are clipped to the top.
+final class LineChartView: UIView {
+    var samples: [[Double?]] = [] { didSet { setNeedsDisplay() } }
+    var axisMax: Double = 1
+    var colors: [UIColor] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext(), axisMax > 0 else { return }
+        // Inset by half the line width so lines at the top and bottom are not cut.
+        let area = bounds.insetBy(dx: 0, dy: 1)
+        context.saveGState()
+        context.setStrokeColor(Palette.border.resolvedColor(with: traitCollection).cgColor)
+        context.setLineWidth(1)
+        context.setLineDash(phase: 0, lengths: [3, 3])
+        context.move(to: CGPoint(x: area.minX, y: area.midY))
+        context.addLine(to: CGPoint(x: area.maxX, y: area.midY))
+        context.strokePath()
+        context.restoreGState()
+        context.setLineWidth(2)
+        context.setLineJoin(.round)
+        context.setLineCap(.round)
+        let capacity = MetricHistory.capacity
+        let step = area.width / CGFloat(capacity - 1)
+        for (index, values) in samples.enumerated() {
+            let color = index < colors.count ? colors[index] : ChartCard.color(index)
+            context.setStrokeColor(color.resolvedColor(with: traitCollection).cgColor)
+            let offset = capacity - values.count
+            var drawing = false
+            for (position, value) in values.enumerated() {
+                guard let value = value else {
+                    drawing = false
+                    continue
+                }
+                let fraction = CGFloat(max(0, min(value, axisMax)) / axisMax)
+                let point = CGPoint(x: area.minX + CGFloat(offset + position) * step, y: area.maxY - fraction * area.height)
+                if drawing {
+                    context.addLine(to: point)
+                } else {
+                    context.move(to: point)
+                }
+                drawing = true
+            }
+            context.strokePath()
         }
     }
 }

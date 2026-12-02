@@ -52,7 +52,6 @@ enum Str {
     static let demoServerUnreachable = "Couldn't reach the demo server. Try again."
 
     // MARK: Device check
-    static let readyToJoin = "Ready to join?"
     static let back = "Back"
     static let joinNow = "Join now"
     static let joining = "Joining"
@@ -229,7 +228,34 @@ enum Str {
     static let muted = "Muted"
     static let speaking = "Speaking"
     static let microphoneOn = "Microphone on"
-    static let noMetricsYet = "No metrics yet."
+
+    // MARK: Media metrics
+    static let metricsNetwork = "Network"
+    static let metricsAudio = "Audio"
+    static let metricsVideo = "Video"
+    static let chartBandwidth = "Available bandwidth"
+    static let chartRoundTrip = "Round trip"
+    static let chartPacketLoss = "Packet loss"
+    static let chartJitter = "Jitter"
+    static let chartBitrate = "Bitrate"
+    static let chartFrameRate = "Frame rate"
+    static let chartContentShareBitrate = "Content share bitrate"
+    static let seriesSend = "Send"
+    static let seriesReceive = "Receive"
+    static let seriesSent = "Sent"
+    static let seriesReceived = "Received"
+    static let seriesVideo = "Video"
+    static let seriesAudio = "Audio"
+    static let unitKbps = "kbps"
+    static let unitMs = "ms"
+    static let unitPercent = "%"
+    static let unitFps = "fps"
+    static let noValue = "–"
+    static func chartTitle(_ title: String, unit: String) -> String { "\(title) (\(unit))" }
+    static func chartMax(_ value: String) -> String { "\(value) max" }
+    static func chartSummary(_ title: String, unit: String, values: [String]) -> String {
+        "\(title), \(unit): " + values.joined(separator: ", ")
+    }
 
     // MARK: Transcription
     static let startingTranscription = "Starting live transcription"
