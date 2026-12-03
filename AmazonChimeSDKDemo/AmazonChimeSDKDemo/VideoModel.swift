@@ -24,6 +24,11 @@ final class VideoModel: NSObject {
         backgroundBlurConfiguration: BackgroundBlurConfiguration(logger: ConsoleLogger(name: "BackgroundBlurProcessor"),
                                                                  blurStrength: .medium))
     private var replacementProcessor: BackgroundReplacementVideoFrameProcessor?
+    /// The camera frames' size as last seen, and the size the replacement image was drawn for.
+    private let frameSizes = FrameSizeWatcher()
+    private var cameraFrameSize: CGSize?
+    private var replacementSize = CGSize.zero
+    private var replacementColor = ""
     private var activeProcessor: VideoSource?
     private weak var previewView: DefaultVideoRenderView?
     private weak var sendingFacade: AudioVideoFacade?
@@ -42,6 +47,8 @@ final class VideoModel: NSObject {
         camera.setEventAnalyticsController(eventAnalyticsController: eventAnalyticsController)
         super.init()
         camera.addCaptureSourceObserver(observer: self)
+        frameSizes.onChange = { [weak self] size in self?.cameraFrameSizeChanged(size) }
+        camera.addVideoSink(sink: frameSizes)
         NotificationCenter.default.addObserver(self, selector: #selector(sessionInterrupted(_:)),
                                                name: .AVCaptureSessionWasInterrupted, object: nil)
     }
@@ -141,7 +148,8 @@ final class VideoModel: NSObject {
             blurProcessor.setBlurStrength(newBlurStrength: Self.blurStrength(blurStrength))
             setProcessor(blurProcessor)
         case "color", "image":
-            let image = newEffect == "image" ? beachImage() : colorImage(colorHex)
+            replacementColor = colorHex
+            let image = replacementImage(size: cameraFrameSize ?? frameSize())
             if let processor = replacementProcessor {
                 processor.setBackgroundImage(newBackgroundReplacementImage: image)
             } else {
@@ -185,8 +193,24 @@ final class VideoModel: NSObject {
         }
     }
 
-    /// The replacement processor does not scale its image, so it is drawn at the frame size, upright for
-    /// the current interface orientation (camera buffers follow it, `DefaultCameraCaptureSource.updateOrientation`).
+    /// The replacement processor does not scale its image, so it is drawn at the camera frames' size and
+    /// drawn again when that changes: rotation (camera buffers follow the interface orientation,
+    /// `DefaultCameraCaptureSource.updateOrientation`), another resolution or another camera.
+    private func cameraFrameSizeChanged(_ size: CGSize) {
+        cameraFrameSize = size
+        guard effect == "color" || effect == "image", size != replacementSize, let processor = replacementProcessor else {
+            return
+        }
+        logger.info(msg: "[DEMO] Camera frames are now \(Int(size.width))x\(Int(size.height)): redrawing the background")
+        processor.setBackgroundImage(newBackgroundReplacementImage: replacementImage(size: size))
+    }
+
+    private func replacementImage(size: CGSize) -> UIImage {
+        replacementSize = size
+        return effect == "image" ? beachImage(size) : colorImage(replacementColor, size)
+    }
+
+    /// Before the first frame: the capture format, upright for the current interface orientation.
     private func frameSize() -> CGSize {
         let format = camera.format
         let long = CGFloat(max(format.width, format.height))
@@ -202,8 +226,7 @@ final class VideoModel: NSObject {
         return UIGraphicsImageRenderer(size: size, format: format)
     }
 
-    private func colorImage(_ hex: String) -> UIImage {
-        let size = frameSize()
+    private func colorImage(_ hex: String, _ size: CGSize) -> UIImage {
         let color = UIColor(hexString: hex) ?? UIColor(hex: 0x1D4ED8)
         return renderer(size).image { context in
             color.setFill()
@@ -212,9 +235,8 @@ final class VideoModel: NSObject {
     }
 
     /// The JS demo's beach sample (`Assets.xcassets/beach`), cover-cropped to the frame.
-    private func beachImage() -> UIImage {
-        let size = frameSize()
-        guard let beach = UIImage(named: "beach") else { return colorImage("#1d4ed8") }
+    private func beachImage(_ size: CGSize) -> UIImage {
+        guard let beach = UIImage(named: "beach") else { return colorImage("#1d4ed8", size) }
         let scale = max(size.width / beach.size.width, size.height / beach.size.height)
         let drawn = CGSize(width: beach.size.width * scale, height: beach.size.height * scale)
         let origin = CGPoint(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2)
@@ -249,6 +271,7 @@ final class VideoModel: NSObject {
         setProcessor(nil)
         stopCamera()
         camera.torchEnabled = false
+        camera.removeVideoSink(sink: frameSizes)
     }
 
     @objc private func sessionInterrupted(_ notification: Notification) {
@@ -278,6 +301,20 @@ extension VideoModel: CaptureSourceObserver {
             self.isCameraRunning = false
             self.onProblem?(.failed)
         }
+    }
+}
+
+/// Reports the camera frames' size on the main thread whenever it changes.
+final class FrameSizeWatcher: NSObject, VideoSink {
+    var onChange: ((CGSize) -> Void)?
+    /// Touched only on the camera's capture thread.
+    private var lastSize = CGSize.zero
+
+    func onVideoFrameReceived(frame: VideoFrame) {
+        let size = CGSize(width: frame.width, height: frame.height)
+        guard size != lastSize else { return }
+        lastSize = size
+        DispatchQueue.main.async { [weak self] in self?.onChange?(size) }
     }
 }
 
