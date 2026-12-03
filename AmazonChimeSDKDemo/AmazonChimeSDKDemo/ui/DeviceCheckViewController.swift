@@ -530,12 +530,10 @@ final class DeviceCheckViewController: UIViewController {
         ]
         items.append(.custom(levelRow))
         items.append(.custom(test))
-        let sheet = SheetViewController(title: Str.microphone, items: items)
-        sheet.onClose = { [weak self] in
+        SheetViewController.present(from: self, title: Str.microphone, items: items) { [weak self] in
             self?.levelMeter.stop()
             self?.refreshPickers()
         }
-        present(sheet, animated: true)
     }
 
     private func openSpeakerMenu() {
@@ -550,9 +548,7 @@ final class DeviceCheckViewController: UIViewController {
             }
         }
         items.append(.custom(tone))
-        let sheet = SheetViewController(title: Str.speaker, items: items)
-        sheet.onClose = { [weak self] in self?.refreshPickers() }
-        present(sheet, animated: true)
+        SheetViewController.present(from: self, title: Str.speaker, items: items) { [weak self] in self?.refreshPickers() }
     }
 
     private func openCameraMenu() {

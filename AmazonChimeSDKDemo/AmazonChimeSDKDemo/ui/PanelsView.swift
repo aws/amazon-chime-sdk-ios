@@ -25,6 +25,9 @@ final class PanelHost: UIView {
     private var sections: [PanelKind: PanelSection] = [:]
     private var onScreen = false
     var onChange: (() -> Void)?
+    /// Phones: dims the screen behind the sheet and closes it on a tap. The owner adds it right under
+    /// the sheet and under the dock; it fades with the sheet's slide.
+    let backdrop = UIControl()
 
     init(sheet: Bool) {
         isSheet = sheet
@@ -61,6 +64,11 @@ final class PanelHost: UIView {
             ])
             accessibilityIdentifier = "panelSheet"
             accessibilityViewIsModal = true
+            backdrop.backgroundColor = UIColor(white: 0, alpha: 0.32)
+            backdrop.alpha = 0
+            backdrop.isHidden = true
+            backdrop.accessibilityIdentifier = "panelBackdrop"
+            backdrop.addAction(UIAction { [weak self] _ in self?.closeAll() }, for: .touchUpInside)
         } else {
             stack.topAnchor.constraint(equalTo: topAnchor).isActive = true
         }
@@ -140,22 +148,27 @@ final class PanelHost: UIView {
         UIAccessibility.post(notification: .screenChanged, argument: open.isEmpty ? nil : stack.arrangedSubviews.first)
     }
 
-    // MARK: Sheet motion: about 250 ms ease-out up and down; a fade with Reduce Motion.
+    // MARK: Sheet motion: 250 ms ease-out up and down (a fade with Reduce Motion); the backdrop fades
+    // in the same animation.
+
+    private static let duration: TimeInterval = 0.25
 
     private func present() {
         isHidden = false
         guard isSheet else { return }
         superview?.layoutIfNeeded()
+        backdrop.isHidden = false
         if UIAccessibility.isReduceMotionEnabled {
             transform = .identity
             alpha = 0
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState]) { self.alpha = 1 }
         } else {
             alpha = 1
             transform = CGAffineTransform(translationX: 0, y: bounds.height)
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-                self.transform = .identity
-            }
+        }
+        UIView.animate(withDuration: PanelHost.duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.transform = .identity
+            self.alpha = 1
+            self.backdrop.alpha = 1
         }
     }
 
@@ -165,12 +178,13 @@ final class PanelHost: UIView {
             return
         }
         let fade = UIAccessibility.isReduceMotionEnabled
-        UIView.animate(withDuration: fade ? 0.2 : 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+        UIView.animate(withDuration: PanelHost.duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             if fade {
                 self.alpha = 0
             } else {
                 self.transform = CGAffineTransform(translationX: 0, y: self.bounds.height)
             }
+            self.backdrop.alpha = 0
         }, completion: { _ in
             if !self.onScreen { self.finishClosing() }
         })
@@ -178,6 +192,7 @@ final class PanelHost: UIView {
 
     private func finishClosing() {
         isHidden = true
+        backdrop.isHidden = true
         transform = .identity
         alpha = 1
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -190,6 +205,7 @@ final class PanelHost: UIView {
         switch pan.state {
         case .changed:
             transform = CGAffineTransform(translationX: 0, y: distance)
+            backdrop.alpha = 1 - min(1, distance / max(1, bounds.height))
         case .ended, .cancelled:
             let fling = pan.velocity(in: superview).y > 700
             if pan.state == .ended && (distance > bounds.height * 0.25 || fling) {
@@ -197,6 +213,7 @@ final class PanelHost: UIView {
             } else {
                 UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
                     self.transform = .identity
+                    self.backdrop.alpha = 1
                 }
             }
         default:
@@ -407,6 +424,9 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
     private let sendButton = IconButton(Icon.send(), label: Str.send, size: 40, tint: Palette.accent)
     private let newMessages = DemoButton(Str.newMessages, style: .primary, small: true, icon: Icon.chevronDown(12))
     private let emptyLabel = UILabel.make(Str.chatEmpty, font: Fonts.small, color: Palette.textMuted, lines: 0, align: .center)
+    private let reactionScroll = UIScrollView()
+    private var reactionButtons: [UIButton] = []
+    private let handToggle = UIButton(type: .custom)
     private var composerHeight: NSLayoutConstraint?
     private var rendered = 0
     private var lastSender: String?
@@ -456,6 +476,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
         composerBar.addSubview(placeholder)
         composerBar.addSubview(sendButton)
         content.addSubview(newMessages)
+        buildReactionBar(in: composerBar)
         list.translatesAutoresizingMaskIntoConstraints = false
         let height = composer.heightAnchor.constraint(equalToConstant: 40)
         composerHeight = height
@@ -475,7 +496,11 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
             border.leadingAnchor.constraint(equalTo: composerBar.leadingAnchor),
             border.trailingAnchor.constraint(equalTo: composerBar.trailingAnchor),
             border.heightAnchor.constraint(equalToConstant: 1),
-            composer.topAnchor.constraint(equalTo: composerBar.topAnchor, constant: 8),
+            reactionScroll.topAnchor.constraint(equalTo: composerBar.topAnchor, constant: 6),
+            reactionScroll.leadingAnchor.constraint(equalTo: composerBar.leadingAnchor),
+            reactionScroll.trailingAnchor.constraint(equalTo: composerBar.trailingAnchor),
+            reactionScroll.heightAnchor.constraint(equalToConstant: 40),
+            composer.topAnchor.constraint(equalTo: reactionScroll.bottomAnchor, constant: 4),
             composer.bottomAnchor.constraint(equalTo: composerBar.bottomAnchor, constant: -8),
             composer.leadingAnchor.constraint(equalTo: composerBar.leadingAnchor, constant: 8),
             composer.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -4),
@@ -495,24 +520,88 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// The keyboard comes up only when the composer is tapped.
     override func didOpen() {
         reload()
         updateComposer()
-        DispatchQueue.main.async { self.composer.becomeFirstResponder() }
     }
 
+    /// The reactions (`ReactionEmoji.all`, sent like the old React menu) and the raise / lower hand
+    /// toggle, right above the composer; scrolls sideways when it does not fit.
+    private func buildReactionBar(in bar: UIView) {
+        reactionScroll.showsHorizontalScrollIndicator = false
+        reactionScroll.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(reactionScroll)
+        let row = UIStackView()
+        row.spacing = 4
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        reactionScroll.addSubview(row)
+        for reaction in ReactionEmoji.all {
+            let button = UIButton(type: .system)
+            button.setTitle(reaction.emoji, for: .normal)
+            button.titleLabel?.font = Fonts.fixed(22)
+            button.accessibilityLabel = reaction.name
+            button.layer.cornerRadius = Metrics.radiusS
+            button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            button.addAction(UIAction { [weak self] _ in self?.model?.sendReaction(reaction.emoji) }, for: .touchUpInside)
+            reactionButtons.append(button)
+            row.addArrangedSubview(button)
+        }
+        let separator = UIView()
+        separator.backgroundColor = Palette.border
+        separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        separator.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        row.addArrangedSubview(separator)
+        handToggle.setImage(Icon.hand(18)?.withRenderingMode(.alwaysTemplate), for: .normal)
+        handToggle.layer.cornerRadius = Metrics.radiusS
+        handToggle.accessibilityIdentifier = "buttonRaiseHand"
+        handToggle.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        handToggle.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        handToggle.addAction(UIAction { [weak self] _ in
+            self?.model?.toggleHand()
+            self?.updateComposer()
+        }, for: .touchUpInside)
+        row.addArrangedSubview(handToggle)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: reactionScroll.contentLayoutGuide.topAnchor),
+            row.bottomAnchor.constraint(equalTo: reactionScroll.contentLayoutGuide.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: reactionScroll.contentLayoutGuide.leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: reactionScroll.contentLayoutGuide.trailingAnchor, constant: -8),
+            row.heightAnchor.constraint(equalTo: reactionScroll.frameLayoutGuide.heightAnchor),
+        ])
+    }
+
+    /// Composer, Send and the reaction bar; all off for a replica that is not promoted.
     func updateComposer() {
         let demoted = model?.replicaDemoted ?? false
         composer.isEditable = !demoted
         sendButton.isEnabled = !demoted && !(composer.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         placeholder.text = demoted ? Str.replicaCannotSend : Str.messageEveryone
         placeholder.isHidden = !(composer.text ?? "").isEmpty
+        for button in reactionButtons + [handToggle] {
+            button.isEnabled = !demoted
+            button.alpha = demoted ? 0.5 : 1
+        }
+        let raised = model?.handRaised ?? false
+        handToggle.tintColor = raised ? Palette.accent : Palette.text
+        handToggle.backgroundColor = raised ? Palette.accentTint : .clear
+        handToggle.accessibilityLabel = raised ? Str.lowerHand : Str.raiseHand
+        var traits: UIAccessibilityTraits = .button
+        if raised { traits.insert(.selected) }
+        if demoted { traits.insert(.notEnabled) }
+        handToggle.accessibilityTraits = traits
+    }
+
+    var isScrolledToBottom: Bool {
+        scroll.contentOffset.y + scroll.bounds.height >= scroll.contentSize.height - 24
     }
 
     /// Appends messages that arrived since the last render, grouped by sender.
     func reload() {
         guard let model = model else { return }
-        let nearBottom = scroll.contentOffset.y + scroll.bounds.height >= scroll.contentSize.height - 24
+        let nearBottom = isScrolledToBottom
         let messages = model.chat
         emptyLabel.isHidden = !messages.isEmpty
         guard rendered < messages.count else { return }
@@ -579,7 +668,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
         return out
     }
 
-    private func scrollToBottom(animated: Bool) {
+    func scrollToBottom(animated: Bool) {
         newMessages.isHidden = true
         layoutIfNeeded()
         let y = max(0, scroll.contentSize.height - scroll.bounds.height)

@@ -109,8 +109,8 @@ enum Str {
     static func withBackgroundEffect(_ label: String) -> String { "\(label), background effect on" }
     static let share = "Share"
     static let stopShare = "Stop share"
-    static let react = "React"
-    static let reactHandRaised = "React (your hand is raised)"
+    static let shareScreen = "Share screen"
+    static let stopSharing = "Stop sharing"
     static let people = "People"
     static let chat = "Chat"
     static let more = "More"

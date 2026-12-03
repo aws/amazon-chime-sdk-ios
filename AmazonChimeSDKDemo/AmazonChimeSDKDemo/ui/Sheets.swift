@@ -43,8 +43,6 @@ enum SheetItem {
     case separator
     case note(String)
     case action(SheetAction)
-    /// Emoji grid (React menu): emoji, accessibility name, handler.
-    case emojiRow([(String, String, () -> Void)])
     case custom(UIView)
 }
 
@@ -54,8 +52,8 @@ final class SheetViewController: UIViewController {
     private let dimming = UIControl()
     private let sheet = UIView()
     private let stack = UIStackView()
-    private var sheetBottom: NSLayoutConstraint?
     var onClose: (() -> Void)?
+    private static let duration: TimeInterval = 0.25
 
     init(title: String?, items: [SheetItem]) {
         self.titleText = title
@@ -67,17 +65,19 @@ final class SheetViewController: UIViewController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// Presented without a system transition: the sheet slides and the backdrop fades in one animation.
     static func present(from presenter: UIViewController, title: String?, items: [SheetItem],
                         onClose: (() -> Void)? = nil) {
         let sheet = SheetViewController(title: title, items: items)
         sheet.onClose = onClose
-        presenter.topmostPresented().present(sheet, animated: true)
+        presenter.topmostPresented().present(sheet, animated: false)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
         dimming.backgroundColor = Palette.mediaScrim
+        dimming.alpha = 0
         dimming.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
         view.addSubview(dimming)
         dimming.pinEdges(to: view)
@@ -100,8 +100,7 @@ final class SheetViewController: UIViewController {
         let maxWidth = sheet.widthAnchor.constraint(lessThanOrEqualToConstant: 560)
         let fullWidth = sheet.widthAnchor.constraint(equalTo: view.widthAnchor)
         fullWidth.priority = .defaultHigh
-        let bottom = sheet.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 600)
-        sheetBottom = bottom
+        let bottom = sheet.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         let fitHeight = scroll.heightAnchor.constraint(equalTo: stack.heightAnchor)
         fitHeight.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -121,13 +120,23 @@ final class SheetViewController: UIViewController {
         ])
         build()
         view.accessibilityViewIsModal = true
+        // Off screen (or transparent with Reduce Motion) until viewDidAppear animates it in.
+        if UIAccessibility.isReduceMotionEnabled {
+            sheet.alpha = 0
+        } else {
+            sheet.transform = CGAffineTransform(translationX: 0, y: UIScreen.main.bounds.height)
+        }
     }
 
+    /// The sheet slides up (fades with Reduce Motion) while the backdrop fades in, same duration and curve.
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         view.layoutIfNeeded()
-        sheetBottom?.constant = 0
-        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2) { self.view.layoutIfNeeded() }
+        UIView.animate(withDuration: SheetViewController.duration, delay: 0, options: [.curveEaseOut]) {
+            self.sheet.transform = .identity
+            self.sheet.alpha = 1
+            self.dimming.alpha = 1
+        }
         UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first)
     }
 
@@ -141,9 +150,16 @@ final class SheetViewController: UIViewController {
     func close(then completion: (() -> Void)? = nil) {
         guard !closing else { return }
         closing = true
-        sheetBottom?.constant = sheet.bounds.height + 40
-        UIView.animate(withDuration: 0.15, animations: { self.view.layoutIfNeeded() }, completion: { _ in
-            self.dismiss(animated: true) {
+        let fade = UIAccessibility.isReduceMotionEnabled
+        UIView.animate(withDuration: SheetViewController.duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            if fade {
+                self.sheet.alpha = 0
+            } else {
+                self.sheet.transform = CGAffineTransform(translationX: 0, y: self.sheet.bounds.height)
+            }
+            self.dimming.alpha = 0
+        }, completion: { _ in
+            self.dismiss(animated: false) {
                 self.onClose?()
                 completion?()
             }
@@ -185,21 +201,6 @@ final class SheetViewController: UIViewController {
                         self?.close(then: action.handler)
                     }
                 })
-            case let .emojiRow(emoji):
-                let row = UIStackView()
-                row.distribution = .fillEqually
-                row.spacing = 4
-                for (glyph, name, handler) in emoji {
-                    let button = UIButton(type: .system)
-                    button.setTitle(glyph, for: .normal)
-                    button.titleLabel?.font = Fonts.body(24)
-                    button.accessibilityLabel = name
-                    button.layer.cornerRadius = Metrics.radiusS
-                    button.heightAnchor.constraint(equalToConstant: 48).isActive = true
-                    button.addAction(UIAction { [weak self] _ in self?.close(then: handler) }, for: .touchUpInside)
-                    row.addArrangedSubview(button)
-                }
-                stack.addArrangedSubview(row)
             case let .custom(view):
                 stack.addArrangedSubview(view)
             }

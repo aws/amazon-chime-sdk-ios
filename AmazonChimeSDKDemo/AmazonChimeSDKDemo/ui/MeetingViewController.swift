@@ -11,7 +11,7 @@ import ReplayKit
 import UIKit
 
 /// The meeting screen in its phone form (spec 3, `<=600px` column): floating header pills, the stage,
-/// and a flat dock Mic, Camera, Share, React, People, Chat, More, Leave that hides after 4 s.
+/// and a flat dock Mic, Camera, People, Chat, More, Leave (tablets add Share) that hides after 4 s.
 final class MeetingViewController: UIViewController {
     let model: MeetingModel
     private let config: DemoConfig
@@ -22,7 +22,6 @@ final class MeetingViewController: UIViewController {
     private let micButton = DockButton(kind: .device)
     private let cameraButton = DockButton(kind: .device)
     private let shareButton = DockButton(kind: .feature)
-    private let reactButton = DockButton(kind: .feature)
     private let peopleButton = DockButton(kind: .feature)
     private let chatButton = DockButton(kind: .feature)
     private lazy var panelHost = PanelHost(sheet: isCompact)
@@ -239,10 +238,8 @@ final class MeetingViewController: UIViewController {
         }
     }
 
-    /// Dock order on phones: Mic, Camera, Share, React, People, Chat, More, Leave.
+    /// Phones: Mic, Camera, People, Chat, More, Leave (Share is in More). Tablets keep Share after Camera.
     private func dockButtons() -> [UIView] {
-        reactButton.accessibilityIdentifier = "buttonReact"
-        reactButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.openReactMenu() } }, for: .touchUpInside)
         peopleButton.accessibilityIdentifier = "buttonPeople"
         peopleButton.setIcon(Icon.users(22), label: Str.people)
         peopleButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.togglePanel(.people) } }, for: .touchUpInside)
@@ -251,11 +248,12 @@ final class MeetingViewController: UIViewController {
         chatButton.badge.backgroundColor = Palette.accentStrong
         chatButton.badge.textColor = .white
         chatButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.togglePanel(.chat) } }, for: .touchUpInside)
-        return [micButton, cameraButton, shareButton, reactButton, peopleButton, chatButton, moreButton, leaveButton]
+        let share: [UIView] = isCompact ? [] : [shareButton]
+        return [micButton, cameraButton] + share + [peopleButton, chatButton, moreButton, leaveButton]
     }
 
-    /// Phones: a bottom sheet over the lower two thirds, above the dock (and above the keyboard, as far
-    /// up as the top safe area). Tablets: a 340 pt card on the right above the dock.
+    /// Phones: a bottom sheet over the lower two thirds, above the dock, over a backdrop that dims the
+    /// rest of the screen. Tablets: a 340 pt card on the right above the dock.
     private func buildPanels() {
         panelHost.register(.people, peoplePanel)
         panelHost.register(.chat, chatPanel)
@@ -308,16 +306,26 @@ final class MeetingViewController: UIViewController {
             captionsBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
             captionsWidth,
         ])
+        if panelHost.isSheet {
+            view.insertSubview(panelHost.backdrop, belowSubview: panelHost)
+            panelHost.backdrop.pinEdges(to: view)
+        }
     }
 
-    /// Chat: the panel's bottom rides on the keyboard; the sheet keeps its height, up to the top safe area.
+    /// Chat: the panel's bottom moves to the keyboard's top. The sheet's top stays a third down unless
+    /// that leaves under 200 pt above the keyboard; then it rises just enough, never under the status bar.
     @objc private func keyboardChanged(_ notification: Notification) {
         guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let overlap = max(0, view.bounds.maxY - view.convert(frame, from: nil).minY)
         panelAboveKeyboard?.constant = -overlap
-        sheetTop?.constant = -max(0, overlap - dock.bounds.height)
+        let room = view.bounds.height - overlap - view.bounds.height / 3
+        sheetTop?.constant = overlap > 0 ? -max(0, 200 - room) : 0
+        let keepLatest = panelHost.isOpen(.chat) && chatPanel.isScrolledToBottom
         let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : duration) { self.view.layoutIfNeeded() }
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : duration) {
+            self.view.layoutIfNeeded()
+            if keepLatest { self.chatPanel.scrollToBottom(animated: false) }
+        }
     }
 
     private func togglePanel(_ kind: PanelKind, forceOpen: Bool = false) {
@@ -371,6 +379,7 @@ final class MeetingViewController: UIViewController {
         case .localVideo, .share, .promotion:
             renderDock()
             stage.render()
+            if panelHost.isOpen(.chat) { chatPanel.updateComposer() }
         case .connection:
             renderConnection()
         case .timer, .started:
@@ -381,6 +390,7 @@ final class MeetingViewController: UIViewController {
             stage.refreshStatus()
             renderDock()
             if panelHost.isOpen(.people) { peoplePanel.reload() }
+            if panelHost.isOpen(.chat) { chatPanel.updateComposer() }
         case .chat:
             if panelHost.isOpen(.chat) { chatPanel.reload() }
             renderDock()
@@ -446,9 +456,6 @@ final class MeetingViewController: UIViewController {
         let sharing = isSharing
         shareButton.setIcon(sharing ? Icon.screenShareOff(22) : Icon.screenShare(22), label: sharing ? Str.stopShare : Str.share)
         shareButton.setState(on: sharing, enabled: !model.contentDisabled && !model.replicaDemoted)
-        let hand = model.handRaised
-        reactButton.setIcon(hand ? Icon.hand(22) : Icon.smile(22), label: hand ? Str.reactHandRaised : Str.react)
-        reactButton.setState(on: hand, enabled: !model.replicaDemoted)
         peopleButton.setState(on: panelHost.isOpen(.people), enabled: true)
         peopleButton.badge.setCount(model.peopleCount)
         chatButton.setState(on: panelHost.isOpen(.chat), enabled: true)
@@ -539,6 +546,11 @@ final class MeetingViewController: UIViewController {
             renderDock()
             return
         }
+        if broadcastSharing {
+            // The system broadcast sheet offers Stop Broadcast.
+            startBroadcast()
+            return
+        }
         #if targetEnvironment(simulator)
         let deviceOnly = false
         #else
@@ -581,6 +593,9 @@ final class MeetingViewController: UIViewController {
             self?.showMeetingDetails()
         }))
         items.append(SheetItem.action(SheetAction(Str.audioOptions, icon: Icon.mic(16)) { [weak self] in self?.openAudioOptions() }))
+        if isCompact {
+            items.append(moreShareItem())
+        }
         if !model.videoDisabled {
             items.append(SheetItem.action(SheetAction(Str.cameraOptions, icon: Icon.video(16)) { [weak self] in
                 self?.openCameraOptions()
@@ -622,6 +637,17 @@ final class MeetingViewController: UIViewController {
             self?.confirmLeave(endForm: true)
         }))
         SheetViewController.present(from: self, title: nil, items: items) { [weak self] in self?.scheduleAutoHide() }
+    }
+
+    /// Phones: "Share screen" opens the in-app / device choice; "Stop sharing" while sharing.
+    private func moreShareItem() -> SheetItem {
+        let sharing = isSharing
+        return SheetItem.action(SheetAction(sharing ? Str.stopSharing : Str.shareScreen,
+                                            icon: sharing ? Icon.screenShareOff(16) : Icon.screenShare(16),
+                                            enabled: sharing || (!model.contentDisabled && !model.replicaDemoted),
+                                            identifier: "menuShare") { [weak self] in
+            self?.openShareMenu()
+        })
     }
 
     /// "Transcript" moves into More on phones while transcription runs.
@@ -707,23 +733,6 @@ final class MeetingViewController: UIViewController {
         if !model.recentCaptions.isEmpty {
             captionsBar.show(model.recentCaptions, size: config.string(.captionsSize))
         }
-    }
-
-    /// Six emoji, then "Raise hand" / "Lower hand".
-    private func openReactMenu() {
-        let emoji = ReactionEmoji.all.map { reaction -> (String, String, () -> Void) in
-            (reaction.emoji, reaction.name, { [weak self] in self?.model.sendReaction(reaction.emoji) })
-        }
-        let items: [SheetItem] = [
-            SheetItem.emojiRow(emoji),
-            .separator,
-            SheetItem.action(SheetAction(model.handRaised ? Str.lowerHand : Str.raiseHand, icon: Icon.hand(16),
-                                         checked: model.handRaised, identifier: "menuRaiseHand") { [weak self] in
-                self?.model.toggleHand()
-                self?.renderDock()
-            }),
-        ]
-        SheetViewController.present(from: self, title: Str.react, items: items) { [weak self] in self?.scheduleAutoHide() }
     }
 
     /// Speaker routes, noise suppression and "Mute incoming audio" (the mic chevron menu on desktop).
