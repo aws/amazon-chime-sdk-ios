@@ -180,12 +180,32 @@ enum Icon {
     static func audioLines(_ s: CGFloat = 16) -> UIImage? { image(["waveform"], size: s) }
     static func circleDot(_ s: CGFloat = 16) -> UIImage? { image(["record.circle", "smallcircle.fill.circle"], size: s) }
     static func copy(_ s: CGFloat = 14) -> UIImage? { image(["doc.on.doc"], size: s) }
+    static func shareUp(_ s: CGFloat = 14) -> UIImage? { image(["square.and.arrow.up"], size: s) }
     static func close(_ s: CGFloat = 14) -> UIImage? { image(["xmark"], size: s, weight: .semibold) }
     static func send(_ s: CGFloat = 18) -> UIImage? { image(["paperplane.fill"], size: s) }
     static func crown(_ s: CGFloat = 16) -> UIImage? { image(["crown.fill", "star.fill"], size: s) }
     static func globe(_ s: CGFloat = 14) -> UIImage? { image(["globe"], size: s) }
     static func phone(_ s: CGFloat = 16) -> UIImage? { image(["iphone", "apps.iphone"], size: s) }
     static func broadcast(_ s: CGFloat = 16) -> UIImage? { image(["dot.radiowaves.left.and.right", "antenna.radiowaves.left.and.right"], size: s) }
+}
+
+/// Haptic feedback for the main actions.
+enum Haptics {
+    /// Mute, camera, join.
+    static func toggle() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    /// Reactions and raise / lower hand.
+    static func light() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    /// Leave or end the meeting.
+    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+    /// A sheet dragged past its dismiss point.
+    static func tick() { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+}
+
+extension UIView {
+    /// At least a 44 x 44 pt hit area around a smaller control.
+    func pointInMinimumTarget(_ point: CGPoint) -> Bool {
+        bounds.insetBy(dx: min(0, (bounds.width - 44) / 2), dy: min(0, (bounds.height - 44) / 2)).contains(point)
+    }
 }
 
 enum ButtonStyle {
@@ -225,6 +245,8 @@ final class DemoButton: UIButton {
 
     override var isHighlighted: Bool { didSet { applyColors() } }
     override var isEnabled: Bool { didSet { alpha = isEnabled ? 1 : 0.5 } }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { pointInMinimumTarget(point) }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
@@ -279,6 +301,8 @@ final class IconButton: UIButton {
     override var isHighlighted: Bool {
         didSet { backgroundColor = isHighlighted ? Palette.surfaceHover : .clear }
     }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { pointInMinimumTarget(point) }
 }
 
 /// `.card`: elevated surface, 1 pt border, 16 pt radius, shadow-2.
@@ -428,13 +452,22 @@ final class ProgressStrip: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// A sliding bar; with Reduce Motion a full-width bar that pulses.
     func setRunning(_ running: Bool, label: String) {
         isHidden = !running
         accessibilityLabel = label
         bar.layer.removeAllAnimations()
+        bar.alpha = 1
         guard running else { return }
         layoutIfNeeded()
         let width = max(bounds.width, 100)
+        if UIAccessibility.isReduceMotionEnabled {
+            bar.frame = CGRect(x: 0, y: 0, width: width, height: 4)
+            UIView.animate(withDuration: 0.9, delay: 0, options: [.repeat, .autoreverse, .curveEaseInOut]) {
+                self.bar.alpha = 0.35
+            }
+            return
+        }
         bar.frame = CGRect(x: -width * 0.4, y: 0, width: width * 0.4, height: 4)
         UIView.animate(withDuration: 1.1, delay: 0, options: [.repeat, .curveEaseInOut]) {
             self.bar.frame.origin.x = width

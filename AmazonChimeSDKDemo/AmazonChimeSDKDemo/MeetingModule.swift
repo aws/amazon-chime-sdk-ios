@@ -46,7 +46,11 @@ final class MeetingModule {
 
     // MARK: Window
 
+    /// The app window: sheets and dialogs are presented over it, so the theme goes on the window itself.
+    private weak var appWindow: UIWindow?
+
     func install(in window: UIWindow) {
+        appWindow = window
         window.rootViewController = root
         window.backgroundColor = Palette.bg
         applyTheme()
@@ -60,7 +64,7 @@ final class MeetingModule {
         case "light": style = .light
         default: style = .unspecified
         }
-        root.view.window?.overrideUserInterfaceStyle = style
+        appWindow?.overrideUserInterfaceStyle = style
         root.overrideUserInterfaceStyle = style
         ToastCenter.shared.setInterfaceStyle(style)
     }

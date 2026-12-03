@@ -136,6 +136,13 @@ final class MeetingModel: NSObject {
     var isAppInBackground = false {
         didSet { applyBackgroundState() }
     }
+    /// The remote video shown in picture in picture: the one video kept in the background.
+    var pictureInPictureAttendee: String? {
+        didSet {
+            if isAppInBackground && pictureInPictureAttendee != oldValue { updateSubscriptions(force: backgroundVideo) }
+        }
+    }
+    private var backgroundVideo: [String] { pictureInPictureAttendee.map { [$0] } ?? [] }
     private var wasVideoOnBeforeBackground = false
 
     // Chat, captions, metrics
@@ -427,7 +434,7 @@ final class MeetingModel: NSObject {
                 videoModel.stopSending()
                 videoModel.stopCamera()
             }
-            updateSubscriptions(force: [])
+            updateSubscriptions(force: backgroundVideo)
         } else {
             if wasVideoOnBeforeBackground && isLocalVideoOn {
                 videoModel.startCamera { [weak self] ok in
@@ -818,6 +825,7 @@ final class MeetingModel: NSObject {
 
     private func createCall(isOutgoing: Bool) -> Call {
         let call = Call(uuid: uuid, handle: meetingTitle, isOutgoing: isOutgoing)
+        call.hasVideo = !videoDisabled
         call.isReadytoConfigureHandler = { [weak self] in
             self?.configureAudioSession()
         }

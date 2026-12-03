@@ -14,6 +14,8 @@ class Call {
     let uuid: UUID
     let handle: String
     let isOutgoing: Bool
+    /// Shown as a video call in the system call UI and Recents.
+    var hasVideo = true
 
     private var endCallBackgroundTaskId: UIBackgroundTaskIdentifier = .invalid
 

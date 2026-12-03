@@ -7,6 +7,8 @@
 //
 
 import AmazonChimeSDK
+import AVFoundation
+import AVKit
 import UIKit
 
 /// The stage (spec 3.4): video and avatar tiles laid out by `StagePlan` (featured / side tiles,
@@ -17,6 +19,8 @@ final class StageView: UIView {
     weak var model: MeetingModel?
     var onTileMenu: ((String) -> Void)?
     var onEmptyTap: (() -> Void)?
+    /// After each render (the picture in picture follows the featured video).
+    var onRendered: (() -> Void)?
     /// The height the dock covers at the bottom (0 while it is hidden).
     var bottomInset: CGFloat = 0 { didSet { setNeedsLayout() } }
     var showAttendeeIds = false
@@ -115,6 +119,20 @@ final class StageView: UIView {
         prevButton.isHidden = !plan.hasPreviousPage
         nextButton.isHidden = !plan.hasNextPage
         setNeedsLayout()
+        onRendered?()
+    }
+
+    /// The remote video for picture in picture: `preferred` while it is on the stage, else the
+    /// featured remote video, else the first remote video.
+    func pictureInPictureSource(preferring preferred: String?) -> (attendeeId: String, tee: FrameTee)? {
+        guard let model = model else { return nil }
+        let order = [preferred, plan.featured].compactMap { $0 } + plan.items.map { $0.attendeeId }
+        for id in order where id != model.localAttendeeId {
+            if let tile = tiles[id], tile.kind == .video, tile.boundTileId != nil {
+                return (id, tile.frameTee)
+            }
+        }
+        return nil
     }
 
     /// Cheap refresh of levels, mute, hands and speaking outlines (no relayout).
@@ -159,7 +177,7 @@ final class StageView: UIView {
         if tile.kind == .video, let state = state {
             if tile.boundTileId != state.tileId {
                 if let old = tile.boundTileId { model.unbind(tileId: old) }
-                model.bind(tile.renderView, tileId: state.tileId)
+                model.bind(tile.frameTee, tileId: state.tileId)
                 tile.boundTileId = state.tileId
             }
             tile.renderView.contentMode = isContent ? .scaleAspectFit : .scaleAspectFill
@@ -254,6 +272,7 @@ final class StageView: UIView {
                 tile.cornerRadius = Metrics.radiusS
                 tile.layer.shadowOpacity = 0.35
                 tile.overlayInsets = .zero
+                tile.fullBleed = false
                 tile.isHidden = false
                 bringSubviewToFront(tile)
             } else if let frame = frames[id] {
@@ -262,6 +281,8 @@ final class StageView: UIView {
                 tile.frame = frame
                 tile.overlayInsets = UIEdgeInsets(top: max(0, overlay.minY - frame.minY), left: max(0, overlay.minX - frame.minX),
                                                   bottom: max(0, frame.maxY - overlay.maxY), right: max(0, frame.maxX - overlay.maxX))
+                // A square-cornered tile as wide as the screen: an outline would trace the screen edge.
+                tile.fullBleed = compact && frame.width >= area.width - 1
                 tile.isHidden = false
             } else {
                 tile.isHidden = true
@@ -270,8 +291,8 @@ final class StageView: UIView {
         let emptySize = emptyState.systemLayoutSizeFitting(CGSize(width: max(0, overlay.width - 48), height: overlay.height))
         emptyState.frame = CGRect(x: overlay.midX - emptySize.width / 2, y: overlay.midY - emptySize.height / 2,
                                   width: emptySize.width, height: emptySize.height)
-        prevButton.frame = CGRect(x: overlay.minX + 8, y: overlay.midY - 32, width: 36, height: 64)
-        nextButton.frame = CGRect(x: overlay.maxX - 44, y: overlay.midY - 32, width: 36, height: 64)
+        prevButton.frame = CGRect(x: overlay.minX + 4, y: overlay.midY - 32, width: 44, height: 64)
+        nextButton.frame = CGRect(x: overlay.maxX - 48, y: overlay.midY - 32, width: 44, height: 64)
         bringSubviewToFront(prevButton)
         bringSubviewToFront(nextButton)
     }
@@ -295,6 +316,15 @@ final class StageView: UIView {
         stack.alpha = 0
         stack.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
         addSubview(stack)
+        if UIAccessibility.isReduceMotionEnabled {
+            // In place: fade in, hold, fade out (about 2 s).
+            stack.transform = .identity
+            UIView.animateKeyframes(withDuration: 2, delay: 0, options: [], animations: {
+                UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.15) { stack.alpha = 1 }
+                UIView.addKeyframe(withRelativeStartTime: 0.75, relativeDuration: 0.25) { stack.alpha = 0 }
+            }, completion: { _ in stack.removeFromSuperview() })
+            return
+        }
         let rise = overlay.height * 0.6
         UIView.animateKeyframes(withDuration: 2.6, delay: 0, options: [.calculationModeCubic], animations: {
             UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.1) { stack.alpha = 1 }
@@ -310,6 +340,8 @@ final class StageView: UIView {
 final class StageTileView: UIView {
     let attendeeId: String
     let renderView = DefaultVideoRenderView()
+    /// What the SDK binds: forwards frames to `renderView` (and to picture in picture when tapped).
+    let frameTee = FrameTee()
     var boundTileId: Int?
     var kind: StageItemKind = .avatar { didSet { applyKind() } }
     var onMenu: ((String) -> Void)?
@@ -321,11 +353,14 @@ final class StageTileView: UIView {
     private let nameLabel = UILabel.make(nil, font: Fonts.body(13, .semibold), color: .white)
     private let icons = UIStackView()
     private let pausedLabel = UILabel.make(nil, font: Fonts.body(12), color: Palette.warning)
+    private let speakingIcon = UIImageView(image: Icon.audioLines(14)?.withRenderingMode(.alwaysTemplate))
     private let reactionLabel = UILabel.make(nil, font: Fonts.body(28), align: .center)
     private let idLabel = UILabel.make(nil, font: Fonts.mono(10), color: UIColor(white: 1, alpha: 0.7))
     private let menuButton = DemoButton(nil, style: .scrim, icon: Icon.ellipsisVertical(14))
     private var speaking = false
     private var featured = false
+    /// No speaking outline; the nameplate shows a speaking icon instead.
+    var fullBleed = false { didSet { if fullBleed != oldValue { applySpeaking() } } }
 
     var cornerRadius: CGFloat = Metrics.radiusM {
         didSet { layer.cornerRadius = cornerRadius; contentClip.layer.cornerRadius = cornerRadius }
@@ -347,6 +382,7 @@ final class StageTileView: UIView {
     init(attendeeId: String) {
         self.attendeeId = attendeeId
         super.init(frame: .zero)
+        frameTee.target = renderView
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowRadius = 12
         layer.shadowOffset = CGSize(width: 0, height: 8)
@@ -371,7 +407,10 @@ final class StageTileView: UIView {
         nameLabel.lineBreakMode = .byTruncatingTail
         icons.spacing = 4
         icons.alignment = .center
-        let plate = UIStackView(arrangedSubviews: [nameLabel, icons, pausedLabel])
+        speakingIcon.tintColor = Palette.success
+        speakingIcon.isHidden = true
+        speakingIcon.isAccessibilityElement = false
+        let plate = UIStackView(arrangedSubviews: [speakingIcon, nameLabel, icons, pausedLabel])
         plate.spacing = 6
         plate.alignment = .center
         plate.translatesAutoresizingMaskIntoConstraints = false
@@ -471,14 +510,20 @@ final class StageTileView: UIView {
         idLabel.text = attendeeIdLabel
         idLabel.isHidden = attendeeIdLabel == nil
         menuButton.isHidden = !showMenu
-        contentClip.layer.borderColor = Palette.success.cgColor
-        contentClip.layer.borderWidth = kind == .video && speaking ? 2 : 0
-        avatarRing.isHidden = kind != .avatar || !speaking
+        applySpeaking()
         let label = kind == .avatar ? Str.cameraOffTile(nameplate) : nameplate
         contentClip.accessibilityLabel = ([label] + status + (paused.map { [$0] } ?? [])).joined(separator: ", ")
         // The old demo's identifier, kept for the existing UI tests.
         contentClip.accessibilityIdentifier = "\(name) VideoTile"
         setNeedsLayout()
+    }
+
+    private func applySpeaking() {
+        let video = kind == .video && speaking
+        contentClip.layer.borderColor = Palette.success.cgColor
+        contentClip.layer.borderWidth = video && !fullBleed ? 2 : 0
+        speakingIcon.isHidden = !(video && fullBleed)
+        avatarRing.isHidden = kind != .avatar || !speaking
     }
 
     override func layoutSubviews() {
@@ -501,5 +546,166 @@ final class StageTileView: UIView {
                                   width: ring, height: ring)
         avatarRing.layer.cornerRadius = ring / 2
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).cgPath
+    }
+}
+
+/// What the SDK binds for a stage tile: hands every frame to `target` (the tile's render view) and,
+/// while set, to `tap` (the picture-in-picture layer). Frames arrive on the SDK's video thread.
+final class FrameTee: NSObject, VideoRenderView {
+    weak var target: VideoRenderView?
+    private let lock = NSLock()
+    private var tapHandler: ((VideoFrame) -> Void)?
+
+    var tap: ((VideoFrame) -> Void)? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return tapHandler
+        }
+        set {
+            lock.lock()
+            tapHandler = newValue
+            lock.unlock()
+        }
+    }
+
+    func onVideoFrameReceived(frame: VideoFrame) {
+        target?.onVideoFrameReceived(frame: frame)
+        tap?(frame)
+    }
+}
+
+// MARK: Picture in picture (iOS 15+)
+//
+// A separate path: nothing below runs on iOS 14, when `MeetingPictureInPicture.isEnabled` is false or
+// when the device has no picture in picture. The featured remote video is also fed, frame by frame,
+// into an AVSampleBufferDisplayLayer in an AVPictureInPictureVideoCallViewController; the system
+// starts the call window automatically when the app goes to the background during the meeting.
+
+/// The call window's video: SDK pixel buffers wrapped as sample buffers and shown immediately.
+@available(iOS 15.0, *)
+final class PipVideoView: UIView {
+    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    /// The video's size changed (the window follows its aspect).
+    var onVideoSize: ((CGSize) -> Void)?
+    private var videoSize = CGSize.zero
+
+    private var displayLayer: AVSampleBufferDisplayLayer? { layer as? AVSampleBufferDisplayLayer }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        displayLayer?.videoGravity = .resizeAspect
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Called on the video thread; the layer is fed on the main thread.
+    func enqueue(_ frame: VideoFrame) {
+        guard let pixelBuffer = (frame.buffer as? VideoFramePixelBuffer)?.pixelBuffer,
+              let sample = PipVideoView.sampleBuffer(pixelBuffer, timestampNs: frame.timestampNs) else { return }
+        let size = CGSize(width: frame.width, height: frame.height)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let layer = self.displayLayer else { return }
+            if layer.status == .failed { layer.flush() }
+            layer.enqueue(sample)
+            if size != self.videoSize && size.width > 0 && size.height > 0 {
+                self.videoSize = size
+                self.onVideoSize?(size)
+            }
+        }
+    }
+
+    func clear() {
+        displayLayer?.flushAndRemoveImage()
+        videoSize = .zero
+    }
+
+    private static func sampleBuffer(_ pixelBuffer: CVPixelBuffer, timestampNs: Int64) -> CMSampleBuffer? {
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer,
+                                                           formatDescriptionOut: &format) == 0,
+              let description = format else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: timestampNs, timescale: 1_000_000_000),
+                                        decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer,
+                                                       formatDescription: description, sampleTiming: &timing,
+                                                       sampleBufferOut: &sample) == 0,
+              let buffer = sample else { return nil }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: true) as? [NSMutableDictionary],
+           let first = attachments.first {
+            first[kCMSampleAttachmentKey_DisplayImmediately] = kCFBooleanTrue
+        }
+        return buffer
+    }
+}
+
+/// Video-call picture in picture for the meeting screen; the stage is the inline source view.
+@available(iOS 15.0, *)
+final class MeetingPictureInPicture: NSObject, AVPictureInPictureControllerDelegate {
+    /// Off switch for this whole path.
+    static let isEnabled = true
+
+    private let controller: AVPictureInPictureController
+    private let callViewController: AVPictureInPictureVideoCallViewController
+    private let video = PipVideoView()
+    private weak var source: FrameTee?
+    private(set) var attendeeId: String?
+    private(set) var isActive = false
+    /// The attendee shown while the window is up (nil when it closes): the meeting keeps that video
+    /// subscribed in the background.
+    var onShowing: ((String?) -> Void)?
+
+    init?(sourceView: UIView) {
+        guard MeetingPictureInPicture.isEnabled, AVPictureInPictureController.isPictureInPictureSupported() else { return nil }
+        let call = AVPictureInPictureVideoCallViewController()
+        let content = AVPictureInPictureController.ContentSource(activeVideoCallSourceView: sourceView, contentViewController: call)
+        callViewController = call
+        controller = AVPictureInPictureController(contentSource: content)
+        super.init()
+        callViewController.view.backgroundColor = Palette.tileBg
+        callViewController.view.addSubview(video)
+        video.pinEdges(to: callViewController.view)
+        callViewController.preferredContentSize = CGSize(width: 9, height: 16)
+        video.onVideoSize = { [weak self] size in self?.callViewController.preferredContentSize = size }
+        controller.delegate = self
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+    }
+
+    /// Shows this tile's video (nil: none, the window shows the tile colour).
+    func follow(_ next: (attendeeId: String, tee: FrameTee)?) {
+        guard next?.tee !== source else { return }
+        source?.tap = nil
+        video.clear()
+        source = next?.tee
+        attendeeId = next?.attendeeId
+        let view = video
+        source?.tap = { [weak view] frame in view?.enqueue(frame) }
+        if isActive { onShowing?(attendeeId) }
+    }
+
+    /// Leaving the meeting screen: no more automatic start, close the window.
+    func stop() {
+        controller.canStartPictureInPictureAutomaticallyFromInline = false
+        if controller.isPictureInPictureActive { controller.stopPictureInPicture() }
+        source?.tap = nil
+        source = nil
+    }
+
+    func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        isActive = true
+        onShowing?(attendeeId)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        isActive = false
+        onShowing?(nil)
+    }
+
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
+                                    failedToStartPictureInPictureWithError error: Error) {
+        isActive = false
+        onShowing?(nil)
     }
 }

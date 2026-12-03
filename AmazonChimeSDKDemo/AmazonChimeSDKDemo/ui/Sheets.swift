@@ -54,6 +54,7 @@ final class SheetViewController: UIViewController {
     private let stack = UIStackView()
     var onClose: (() -> Void)?
     private static let duration: TimeInterval = 0.25
+    private var pastDismissPoint = false
 
     init(title: String?, items: [SheetItem]) {
         self.titleText = title
@@ -88,6 +89,18 @@ final class SheetViewController: UIViewController {
         sheet.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(sheet)
 
+        // Grab handle; dragging it (or the strip around it) down closes the sheet, like the panel sheet.
+        let grabber = UIView()
+        let handle = UIView()
+        handle.backgroundColor = Palette.controlOff
+        handle.layer.cornerRadius = 2.5
+        handle.isUserInteractionEnabled = false
+        handle.translatesAutoresizingMaskIntoConstraints = false
+        grabber.translatesAutoresizingMaskIntoConstraints = false
+        grabber.addSubview(handle)
+        grabber.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
+        sheet.addSubview(grabber)
+
         let scroll = UIScrollView()
         scroll.alwaysBounceVertical = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -107,7 +120,15 @@ final class SheetViewController: UIViewController {
             maxWidth, fullWidth, bottom,
             sheet.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             sheet.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, multiplier: 0.7),
-            scroll.topAnchor.constraint(equalTo: sheet.topAnchor, constant: 10),
+            grabber.topAnchor.constraint(equalTo: sheet.topAnchor),
+            grabber.leadingAnchor.constraint(equalTo: sheet.leadingAnchor),
+            grabber.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+            grabber.heightAnchor.constraint(equalToConstant: 16),
+            handle.centerXAnchor.constraint(equalTo: grabber.centerXAnchor),
+            handle.topAnchor.constraint(equalTo: grabber.topAnchor, constant: 7),
+            handle.widthAnchor.constraint(equalToConstant: 36),
+            handle.heightAnchor.constraint(equalToConstant: 5),
+            scroll.topAnchor.constraint(equalTo: grabber.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: sheet.leadingAnchor, constant: 10),
             scroll.trailingAnchor.constraint(equalTo: sheet.trailingAnchor, constant: -10),
             scroll.bottomAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.bottomAnchor, constant: -10),
@@ -143,6 +164,33 @@ final class SheetViewController: UIViewController {
     override func accessibilityPerformEscape() -> Bool {
         close()
         return true
+    }
+
+    /// The sheet follows the finger down, the backdrop fades with it; far or fast enough closes it.
+    @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+        guard !closing else { return }
+        let distance = max(0, pan.translation(in: view).y)
+        let height = max(1, sheet.bounds.height)
+        switch pan.state {
+        case .changed:
+            sheet.transform = CGAffineTransform(translationX: 0, y: distance)
+            dimming.alpha = 1 - min(1, distance / height)
+            let past = distance > height * 0.25
+            if past && !pastDismissPoint { Haptics.tick() }
+            pastDismissPoint = past
+        case .ended, .cancelled:
+            pastDismissPoint = false
+            if pan.state == .ended && (distance > height * 0.25 || pan.velocity(in: view).y > 700) {
+                close()
+            } else {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                    self.sheet.transform = .identity
+                    self.dimming.alpha = 1
+                }
+            }
+        default:
+            break
+        }
     }
 
     private var closing = false
@@ -305,6 +353,9 @@ final class DialogViewController: UIViewController {
     private let bodyText: String?
     private let content: UIView?
     private let buttons: [DialogButton]
+    private var buttonViews: [UIView] = []
+    private let buttonRow = UIStackView()
+    private var stackedButtons: Bool?
 
     init(title: String, body: String?, content: UIView? = nil, buttons: [DialogButton]) {
         self.titleText = title
@@ -344,7 +395,7 @@ final class DialogViewController: UIViewController {
         if let content = content {
             column.addArrangedSubview(content)
         }
-        let buttonViews: [UIView] = buttons.map { spec in
+        buttonViews = buttons.map { spec in
             let button = DemoButton(spec.title, style: spec.style)
             button.accessibilityIdentifier = spec.identifier
             button.addAction(UIAction { [weak self, weak button] _ in
@@ -353,19 +404,34 @@ final class DialogViewController: UIViewController {
             }, for: .touchUpInside)
             return button
         }
-        let compact = UIScreen.main.bounds.width < 440
-        let row = UIStackView(arrangedSubviews: compact ? buttonViews.reversed() : buttonViews)
-        row.axis = compact ? .vertical : .horizontal
-        row.spacing = Metrics.space2
-        row.alignment = compact ? .fill : .center
-        if !compact {
-            row.insertArrangedSubview(UIView(), at: 0)
-        }
+        buttonRow.spacing = Metrics.space2
+        layoutButtons()
         column.setCustomSpacing(Metrics.space5, after: column.arrangedSubviews.last ?? title)
-        column.addArrangedSubview(row)
+        column.addArrangedSubview(buttonRow)
         card.addSubview(column)
         column.pinEdges(to: card, insets: UIEdgeInsets(top: 20, left: 24, bottom: 20, right: 24))
         view.accessibilityViewIsModal = true
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutButtons()
+    }
+
+    /// Narrow windows stack the buttons, primary first; wider ones put them in a row on the right.
+    /// Follows rotation and iPad window resizes.
+    private func layoutButtons() {
+        let stacked = (isViewLoaded ? view.bounds.width : UIScreen.main.bounds.width) < 440
+        guard stacked != stackedButtons else { return }
+        stackedButtons = stacked
+        buttonRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let ordered = stacked ? buttonViews.reversed() : buttonViews
+        if !stacked {
+            buttonRow.addArrangedSubview(UIView())
+        }
+        ordered.forEach { buttonRow.addArrangedSubview($0) }
+        buttonRow.axis = stacked ? .vertical : .horizontal
+        buttonRow.alignment = stacked ? .fill : .center
     }
 
     override func accessibilityPerformEscape() -> Bool {

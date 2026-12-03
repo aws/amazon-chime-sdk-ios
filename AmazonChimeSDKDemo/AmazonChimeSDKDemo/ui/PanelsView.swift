@@ -18,20 +18,27 @@ enum PanelKind: CaseIterable {
 }
 
 final class PanelHost: UIView {
-    let isSheet: Bool
+    /// Bottom sheet (phone layout) or side panel; the owner switches it when the layout changes.
+    private(set) var isSheet = false
     private let stack = UIStackView()
     private let grabber = UIView()
+    private var grabberHeight: NSLayoutConstraint?
+    private var headerDrags: [UIPanGestureRecognizer] = []
     private(set) var open: [PanelKind] = []
     private var sections: [PanelKind: PanelSection] = [:]
     private var onScreen = false
+    private var pastDismissPoint = false
     var onChange: (() -> Void)?
+    /// After the panel is gone from the screen, with the panels that were open: VoiceOver focus goes
+    /// back to the control that opened them.
+    var onClosed: (([PanelKind]) -> Void)?
+    private var closing: [PanelKind] = []
     /// Phones: dims the screen behind the sheet and closes it on a tap. The owner adds it right under
     /// the sheet and under the dock; it fades with the sheet's slide.
     let backdrop = UIControl()
 
-    init(sheet: Bool) {
-        isSheet = sheet
-        super.init(frame: .zero)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
         backgroundColor = Palette.bgElevated
         layer.borderWidth = 1
         layer.borderColor = Palette.border.resolvedColor(with: traitCollection).cgColor
@@ -40,44 +47,39 @@ final class PanelHost: UIView {
         stack.distribution = .fillEqually
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        if sheet {
-            layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-            let handle = UIView()
-            handle.backgroundColor = Palette.controlOff
-            handle.layer.cornerRadius = 2.5
-            handle.isUserInteractionEnabled = false
-            handle.translatesAutoresizingMaskIntoConstraints = false
-            grabber.addSubview(handle)
-            grabber.translatesAutoresizingMaskIntoConstraints = false
-            grabber.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
-            addSubview(grabber)
-            NSLayoutConstraint.activate([
-                grabber.topAnchor.constraint(equalTo: topAnchor),
-                grabber.leadingAnchor.constraint(equalTo: leadingAnchor),
-                grabber.trailingAnchor.constraint(equalTo: trailingAnchor),
-                grabber.heightAnchor.constraint(equalToConstant: 16),
-                handle.centerXAnchor.constraint(equalTo: grabber.centerXAnchor),
-                handle.topAnchor.constraint(equalTo: grabber.topAnchor, constant: 7),
-                handle.widthAnchor.constraint(equalToConstant: 36),
-                handle.heightAnchor.constraint(equalToConstant: 5),
-                stack.topAnchor.constraint(equalTo: grabber.bottomAnchor),
-            ])
-            accessibilityIdentifier = "panelSheet"
-            accessibilityViewIsModal = true
-            backdrop.backgroundColor = UIColor(white: 0, alpha: 0.32)
-            backdrop.alpha = 0
-            backdrop.isHidden = true
-            backdrop.accessibilityIdentifier = "panelBackdrop"
-            backdrop.addAction(UIAction { [weak self] _ in self?.closeAll() }, for: .touchUpInside)
-        } else {
-            stack.topAnchor.constraint(equalTo: topAnchor).isActive = true
-        }
+        let handle = UIView()
+        handle.backgroundColor = Palette.controlOff
+        handle.layer.cornerRadius = 2.5
+        handle.isUserInteractionEnabled = false
+        handle.translatesAutoresizingMaskIntoConstraints = false
+        grabber.addSubview(handle)
+        grabber.clipsToBounds = true
+        grabber.translatesAutoresizingMaskIntoConstraints = false
+        grabber.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
+        addSubview(grabber)
+        let height = grabber.heightAnchor.constraint(equalToConstant: 0)
+        grabberHeight = height
         NSLayoutConstraint.activate([
+            grabber.topAnchor.constraint(equalTo: topAnchor),
+            grabber.leadingAnchor.constraint(equalTo: leadingAnchor),
+            grabber.trailingAnchor.constraint(equalTo: trailingAnchor),
+            height,
+            handle.centerXAnchor.constraint(equalTo: grabber.centerXAnchor),
+            handle.topAnchor.constraint(equalTo: grabber.topAnchor, constant: 7),
+            handle.widthAnchor.constraint(equalToConstant: 36),
+            handle.heightAnchor.constraint(equalToConstant: 5),
+            stack.topAnchor.constraint(equalTo: grabber.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        backdrop.backgroundColor = UIColor(white: 0, alpha: 0.32)
+        backdrop.alpha = 0
+        backdrop.isHidden = true
+        backdrop.accessibilityIdentifier = "panelBackdrop"
+        backdrop.addAction(UIAction { [weak self] _ in self?.closeAll() }, for: .touchUpInside)
         isHidden = true
+        applyStyle()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -87,12 +89,39 @@ final class PanelHost: UIView {
         layer.borderColor = Palette.border.resolvedColor(with: traitCollection).cgColor
     }
 
+    /// Sheet: one panel, grab handle, swipe down, backdrop, modal for VoiceOver. Side panel: stacked
+    /// panels, no handle. Switching keeps what is open (only the last panel when it becomes a sheet).
+    func setSheet(_ sheet: Bool) {
+        guard sheet != isSheet else { return }
+        isSheet = sheet
+        applyStyle()
+        transform = .identity
+        alpha = 1
+        backdrop.isHidden = !(sheet && onScreen)
+        backdrop.alpha = sheet && onScreen ? 1 : 0
+        if sheet, open.count > 1, let last = open.last {
+            open = [last]
+            render()
+        }
+    }
+
+    private func applyStyle() {
+        layer.maskedCorners = isSheet ? [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        grabberHeight?.constant = isSheet ? 16 : 0
+        grabber.isHidden = !isSheet
+        headerDrags.forEach { $0.isEnabled = isSheet }
+        accessibilityIdentifier = isSheet ? "panelSheet" : "panelSide"
+        accessibilityViewIsModal = isSheet
+    }
+
     func register(_ kind: PanelKind, _ section: PanelSection) {
         sections[kind] = section
         section.onClose = { [weak self] in self?.toggle(kind) }
-        if isSheet {
-            section.header.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
-        }
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+        drag.isEnabled = isSheet
+        section.header.addGestureRecognizer(drag)
+        headerDrags.append(drag)
     }
 
     func isOpen(_ kind: PanelKind) -> Bool { open.contains(kind) }
@@ -127,6 +156,9 @@ final class PanelHost: UIView {
     }
 
     private func render() {
+        if open.isEmpty && onScreen {
+            closing = PanelKind.allCases.filter { kind in stack.arrangedSubviews.contains { $0 === sections[kind] } }
+        }
         if !open.isEmpty {
             stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for kind in PanelKind.allCases where open.contains(kind) {
@@ -145,7 +177,10 @@ final class PanelHost: UIView {
             dismissSheet()
         }
         onChange?()
-        UIAccessibility.post(notification: .screenChanged, argument: open.isEmpty ? nil : stack.arrangedSubviews.first)
+        if !open.isEmpty {
+            // Into the sheet: its first header.
+            UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first)
+        }
     }
 
     // MARK: Sheet motion: 250 ms ease-out up and down (a fade with Reduce Motion); the backdrop fades
@@ -196,6 +231,9 @@ final class PanelHost: UIView {
         transform = .identity
         alpha = 1
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let closed = closing
+        closing = []
+        onClosed?(closed)
     }
 
     /// Swiping the handle or a header down drags the sheet; far or fast enough closes it.
@@ -206,7 +244,11 @@ final class PanelHost: UIView {
         case .changed:
             transform = CGAffineTransform(translationX: 0, y: distance)
             backdrop.alpha = 1 - min(1, distance / max(1, bounds.height))
+            let past = distance > bounds.height * 0.25
+            if past && !pastDismissPoint { Haptics.tick() }
+            pastDismissPoint = past
         case .ended, .cancelled:
+            pastDismissPoint = false
             let fling = pan.velocity(in: superview).y > 700
             if pan.state == .ended && (distance > bounds.height * 0.25 || fling) {
                 closeAll()
@@ -499,7 +541,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
             reactionScroll.topAnchor.constraint(equalTo: composerBar.topAnchor, constant: 6),
             reactionScroll.leadingAnchor.constraint(equalTo: composerBar.leadingAnchor),
             reactionScroll.trailingAnchor.constraint(equalTo: composerBar.trailingAnchor),
-            reactionScroll.heightAnchor.constraint(equalToConstant: 40),
+            reactionScroll.heightAnchor.constraint(equalToConstant: 44),
             composer.topAnchor.constraint(equalTo: reactionScroll.bottomAnchor, constant: 4),
             composer.bottomAnchor.constraint(equalTo: composerBar.bottomAnchor, constant: -8),
             composer.leadingAnchor.constraint(equalTo: composerBar.leadingAnchor, constant: 8),
@@ -527,13 +569,13 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
     }
 
     /// The reactions (`ReactionEmoji.all`, sent like the old React menu) and the raise / lower hand
-    /// toggle, right above the composer; scrolls sideways when it does not fit.
+    /// toggle, seven 44 pt buttons right above the composer; scrolls sideways when it does not fit.
     private func buildReactionBar(in bar: UIView) {
         reactionScroll.showsHorizontalScrollIndicator = false
         reactionScroll.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(reactionScroll)
         let row = UIStackView()
-        row.spacing = 4
+        row.spacing = 2
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         reactionScroll.addSubview(row)
@@ -544,22 +586,21 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
             button.accessibilityLabel = reaction.name
             button.layer.cornerRadius = Metrics.radiusS
             button.widthAnchor.constraint(equalToConstant: 44).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 40).isActive = true
-            button.addAction(UIAction { [weak self] _ in self?.model?.sendReaction(reaction.emoji) }, for: .touchUpInside)
+            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            button.addAction(UIAction { [weak self] _ in
+                Haptics.light()
+                self?.model?.sendReaction(reaction.emoji)
+            }, for: .touchUpInside)
             reactionButtons.append(button)
             row.addArrangedSubview(button)
         }
-        let separator = UIView()
-        separator.backgroundColor = Palette.border
-        separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        separator.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        row.addArrangedSubview(separator)
         handToggle.setImage(Icon.hand(18)?.withRenderingMode(.alwaysTemplate), for: .normal)
         handToggle.layer.cornerRadius = Metrics.radiusS
         handToggle.accessibilityIdentifier = "buttonRaiseHand"
         handToggle.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        handToggle.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        handToggle.heightAnchor.constraint(equalToConstant: 44).isActive = true
         handToggle.addAction(UIAction { [weak self] _ in
+            Haptics.light()
             self?.model?.toggleHand()
             self?.updateComposer()
         }, for: .touchUpInside)
@@ -705,6 +746,7 @@ final class ChatPanel: PanelSection, UITextViewDelegate {
 final class TranscriptPanel: PanelSection {
     private weak var model: MeetingModel?
     private let textView = UITextView()
+    private let emptyLabel = UILabel.make(Str.transcriptEmpty, font: Fonts.small, color: Palette.textMuted, lines: 0, align: .center)
 
     init(model: MeetingModel) {
         self.model = model
@@ -715,6 +757,13 @@ final class TranscriptPanel: PanelSection {
         textView.accessibilityIdentifier = "transcript"
         content.addSubview(textView)
         textView.pinEdges(to: content)
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(emptyLabel)
+        NSLayoutConstraint.activate([
+            emptyLabel.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            emptyLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+        ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -723,6 +772,7 @@ final class TranscriptPanel: PanelSection {
 
     func reload() {
         guard let model = model else { return }
+        emptyLabel.isHidden = !model.transcript.isEmpty
         let out = NSMutableAttributedString()
         for entry in model.transcript {
             if out.length > 0 { out.append(NSAttributedString(string: "\n")) }

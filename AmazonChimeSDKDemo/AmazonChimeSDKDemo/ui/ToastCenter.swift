@@ -21,6 +21,7 @@ final class ToastCenter {
 
     private var window: PassThroughWindow?
     private let stack = UIStackView()
+    private static let duration: TimeInterval = 0.25
 
     private init() {}
 
@@ -59,13 +60,16 @@ final class ToastCenter {
         let stack = ensureWindow()
         if let appWindow = UIApplication.shared.windows.first(where: { !($0 is PassThroughWindow) }) {
             window?.overrideUserInterfaceStyle = appWindow.overrideUserInterfaceStyle
+            // The app window's scene and size (an iPad window can be narrower than the screen).
+            if window?.windowScene !== appWindow.windowScene { window?.windowScene = appWindow.windowScene }
+            window?.frame = appWindow.frame
         }
         let toast = ToastView(message: message, actions: actions)
         toast.onDismiss = { [weak toast] in toast.map { self.remove($0) } }
         toast.alpha = 0
         toast.transform = CGAffineTransform(translationX: 0, y: -6)
         stack.addArrangedSubview(toast)
-        UIView.animate(withDuration: 0.16, delay: 0, options: .curveEaseOut) {
+        UIView.animate(withDuration: ToastCenter.duration, delay: 0, options: .curveEaseOut) {
             toast.alpha = 1
             toast.transform = .identity
         }
@@ -81,7 +85,7 @@ final class ToastCenter {
     func remove(_ toast: ToastView) {
         guard toast.superview != nil, !toast.isRemoving else { return }
         toast.isRemoving = true
-        UIView.animate(withDuration: 0.16, animations: {
+        UIView.animate(withDuration: ToastCenter.duration, delay: 0, options: .curveEaseOut, animations: {
             toast.alpha = 0
             toast.transform = CGAffineTransform(translationX: 0, y: -6)
         }, completion: { _ in

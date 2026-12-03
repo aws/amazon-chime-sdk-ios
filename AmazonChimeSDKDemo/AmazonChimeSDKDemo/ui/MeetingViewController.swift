@@ -24,7 +24,7 @@ final class MeetingViewController: UIViewController {
     private let shareButton = DockButton(kind: .feature)
     private let peopleButton = DockButton(kind: .feature)
     private let chatButton = DockButton(kind: .feature)
-    private lazy var panelHost = PanelHost(sheet: isCompact)
+    private let panelHost = PanelHost()
     private lazy var peoplePanel = PeoplePanel(model: model)
     private lazy var chatPanel = ChatPanel(model: model)
     private lazy var transcriptPanel = TranscriptPanel(model: model)
@@ -45,6 +45,12 @@ final class MeetingViewController: UIViewController {
     private var dockBottom: NSLayoutConstraint?
     private var sheetTop: NSLayoutConstraint?
     private var panelAboveKeyboard: NSLayoutConstraint?
+    /// Phone layout: bottom-sheet panels, Share in More, a dock that hides.
+    private var phoneLayout = true
+    private var sheetConstraints: [NSLayoutConstraint] = []
+    private var sideConstraints: [NSLayoutConstraint] = []
+    /// `MeetingPictureInPicture` on iOS 15+.
+    private var pictureInPicture: AnyObject?
     private var configToken: UUID?
     private var broadcastPicker: UIView?
 
@@ -60,34 +66,58 @@ final class MeetingViewController: UIViewController {
         if let token = configToken { config.removeListener(token) }
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .default }
+    /// The stage is dark in both themes.
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersHomeIndicatorAutoHidden: Bool { dockHidden }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Palette.bg
         UIApplication.shared.isIdleTimerDisabled = true
+        phoneLayout = wantsPhoneLayout
         buildStage()
         buildHeader()
         buildBanners()
         buildDock()
         buildPanels()
+        applyLayoutMode()
         buildBroadcastPicker()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)),
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(voiceOverChanged),
+                                               name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
         model.onEvent = { [weak self] event in self?.handle(event) }
         configToken = config.addListener { [weak self] key in self?.configChanged(key) }
         stage.model = model
         stage.showAttendeeIds = config.bool(.developerMode)
         stage.onTileMenu = { [weak self] id in self?.openTileMenu(id) }
-        stage.onEmptyTap = { [weak self] in self?.toggleDock() }
+        // With VoiceOver the dock stays: a double-tap on the stage does not hide it.
+        stage.onEmptyTap = { [weak self] in
+            guard !UIAccessibility.isVoiceOverRunning else { return }
+            self?.toggleDock()
+        }
+        stage.onRendered = { [weak self] in self?.updatePictureInPicture() }
+        setUpPictureInPicture()
         renderAll()
         scheduleAutoHide()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         UIApplication.shared.isIdleTimerDisabled = false
+        if #available(iOS 15.0, *) {
+            (pictureInPicture as? MeetingPictureInPicture)?.stop()
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if isViewLoaded && wantsPhoneLayout != phoneLayout { applyLayoutMode() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -95,7 +125,23 @@ final class MeetingViewController: UIViewController {
         stage.bottomInset = dockHidden ? 0 : dock.bounds.height
     }
 
-    private var isCompact: Bool { traitCollection.horizontalSizeClass == .compact }
+    /// Every phone (also a Plus / Max in landscape) and a narrow iPad window.
+    private var wantsPhoneLayout: Bool {
+        traitCollection.userInterfaceIdiom == .phone || traitCollection.horizontalSizeClass == .compact
+    }
+
+    /// Phone layout: the bottom sheet, Share in More, a dock that hides. Otherwise the side panel and
+    /// Share in the dock. Applied at load and again when the window's size class changes.
+    private func applyLayoutMode() {
+        phoneLayout = wantsPhoneLayout
+        NSLayoutConstraint.deactivate(phoneLayout ? sideConstraints : sheetConstraints)
+        NSLayoutConstraint.activate(phoneLayout ? sheetConstraints : sideConstraints)
+        panelHost.setSheet(phoneLayout)
+        dockStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        dockButtons().forEach { dockStack.addArrangedSubview($0) }
+        if !phoneLayout { setDockHidden(false) }
+        renderDock()
+    }
 
     // MARK: Layout
 
@@ -137,13 +183,13 @@ final class MeetingViewController: UIViewController {
             titlePill.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
             titlePill.trailingAnchor.constraint(lessThanOrEqualTo: connectionPill.leadingAnchor, constant: -8),
             titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
-            connectionPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            connectionPill.centerYAnchor.constraint(equalTo: titlePill.centerYAnchor),
             connectionPill.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
         ])
     }
 
     private func buildBanners() {
-        // "You're the only one here." + Copy link + dismiss.
+        // "You're the only one here." + Share + Copy link + dismiss; the text wraps when it is tight.
         banner.backgroundColor = Palette.bgElevated
         banner.layer.cornerRadius = Metrics.radiusL
         banner.layer.borderWidth = 1
@@ -151,15 +197,23 @@ final class MeetingViewController: UIViewController {
         bannerLabel.attributedText = NSAttributedString(string: Str.onlyOneHere,
                                                         attributes: [.font: Fonts.body(13, .semibold),
                                                                      .foregroundColor: Palette.text])
-        let copy = DemoButton(Str.copyLink, style: .primary, small: true, icon: Icon.copy(12))
+        bannerLabel.numberOfLines = 0
+        bannerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let share = DemoButton(Str.share, style: .primary, small: true, icon: Icon.shareUp(12))
+        share.accessibilityIdentifier = "buttonInviteShare"
+        share.addAction(UIAction { [weak self, weak share] _ in self?.shareJoinLink(from: share) }, for: .touchUpInside)
+        let copy = DemoButton(Str.copyLink, style: .ghost, small: true, icon: Icon.copy(12))
         copy.accessibilityIdentifier = "buttonInviteCopyLink"
         copy.addAction(UIAction { [weak self] _ in self?.copyJoinLink() }, for: .touchUpInside)
+        for button in [share, copy] {
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
         let close = IconButton(Icon.close(12), label: Str.dismiss, size: 28, tint: Palette.textMuted)
         close.addAction(UIAction { [weak self] _ in
             self?.bannerDismissed = true
             self?.renderBanner()
         }, for: .touchUpInside)
-        let row = UIStackView(arrangedSubviews: [bannerLabel, copy, close])
+        let row = UIStackView(arrangedSubviews: [bannerLabel, share, copy, close])
         row.spacing = Metrics.space3
         row.alignment = .center
         banner.addSubview(row)
@@ -183,6 +237,7 @@ final class MeetingViewController: UIViewController {
             banner.topAnchor.constraint(equalTo: titlePill.bottomAnchor, constant: 8),
             banner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             banner.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            banner.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
             holdBanner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             holdBanner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
@@ -221,9 +276,9 @@ final class MeetingViewController: UIViewController {
 
         micButton.accessibilityIdentifier = "buttonMute"
         micButton.useMicLevelIcon()
-        micButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.model.toggleMute() } }, for: .touchUpInside)
+        micButton.addAction(UIAction { [weak self] _ in self?.toggleMute() }, for: .touchUpInside)
         cameraButton.accessibilityIdentifier = "buttonCamera"
-        cameraButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.model.toggleCamera() } }, for: .touchUpInside)
+        cameraButton.addAction(UIAction { [weak self] _ in self?.toggleCamera() }, for: .touchUpInside)
         shareButton.accessibilityIdentifier = "buttonShare"
         shareButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.openShareMenu() } }, for: .touchUpInside)
         moreButton.accessibilityIdentifier = "buttonMore"
@@ -233,13 +288,6 @@ final class MeetingViewController: UIViewController {
         leaveButton.setIcon(Icon.logOut(20), label: Str.leave)
         leaveButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.confirmLeave(endForm: false) } },
                               for: .touchUpInside)
-        for button in dockButtons() {
-            dockStack.addArrangedSubview(button)
-        }
-    }
-
-    /// Phones: Mic, Camera, People, Chat, More, Leave (Share is in More). Tablets keep Share after Camera.
-    private func dockButtons() -> [UIView] {
         peopleButton.accessibilityIdentifier = "buttonPeople"
         peopleButton.setIcon(Icon.users(22), label: Str.people)
         peopleButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.togglePanel(.people) } }, for: .touchUpInside)
@@ -248,49 +296,61 @@ final class MeetingViewController: UIViewController {
         chatButton.badge.backgroundColor = Palette.accentStrong
         chatButton.badge.textColor = .white
         chatButton.addAction(UIAction { [weak self] _ in self?.dockTapped { self?.togglePanel(.chat) } }, for: .touchUpInside)
-        let share: [UIView] = isCompact ? [] : [shareButton]
+    }
+
+    /// Phone layout: Mic, Camera, People, Chat, More, Leave (Share is in More); otherwise Share after Camera.
+    private func dockButtons() -> [UIView] {
+        let share: [UIView] = phoneLayout ? [] : [shareButton]
         return [micButton, cameraButton] + share + [peopleButton, chatButton, moreButton, leaveButton]
     }
 
-    /// Phones: a bottom sheet over the lower two thirds, above the dock, over a backdrop that dims the
-    /// rest of the screen. Tablets: a 340 pt card on the right above the dock.
+    private func toggleMute() {
+        Haptics.toggle()
+        dockTapped { model.toggleMute() }
+    }
+
+    private func toggleCamera() {
+        Haptics.toggle()
+        dockTapped { model.toggleCamera() }
+    }
+
+    /// Phone layout: a bottom sheet over the lower two thirds, above the dock, over a backdrop that dims
+    /// the rest of the screen. Otherwise a 340 pt card on the right above the dock. Both constraint sets
+    /// are built here; `applyLayoutMode` activates one.
     private func buildPanels() {
         panelHost.register(.people, peoplePanel)
         panelHost.register(.chat, chatPanel)
         panelHost.register(.transcript, transcriptPanel)
         panelHost.register(.metrics, metricsPanel)
         panelHost.onChange = { [weak self] in self?.panelsChanged() }
+        panelHost.onClosed = { [weak self] kinds in self?.focusAfterClosing(kinds) }
         view.insertSubview(panelHost, belowSubview: dock)
         panelHost.translatesAutoresizingMaskIntoConstraints = false
         let aboveKeyboard = panelHost.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
         panelAboveKeyboard = aboveKeyboard
         let low = panelHost.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         low.priority = .defaultHigh
-        var constraints = [
+        let topThird = UILayoutGuide()
+        view.addLayoutGuide(topThird)
+        let top = panelHost.topAnchor.constraint(equalTo: topThird.bottomAnchor)
+        top.priority = UILayoutPriority(999)
+        sheetTop = top
+        NSLayoutConstraint.activate([
             panelHost.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             panelHost.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor),
             panelHost.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor),
             aboveKeyboard, low,
+            topThird.topAnchor.constraint(equalTo: view.topAnchor),
+            topThird.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 1.0 / 3),
+        ])
+        sheetConstraints = [
+            panelHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            top,
         ]
-        if panelHost.isSheet {
-            let topThird = UILayoutGuide()
-            view.addLayoutGuide(topThird)
-            let top = panelHost.topAnchor.constraint(equalTo: topThird.bottomAnchor)
-            top.priority = UILayoutPriority(999)
-            sheetTop = top
-            constraints += [
-                topThird.topAnchor.constraint(equalTo: view.topAnchor),
-                topThird.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 1.0 / 3),
-                panelHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-                top,
-            ]
-        } else {
-            constraints += [
-                panelHost.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-                panelHost.widthAnchor.constraint(equalToConstant: 340),
-            ]
-        }
-        NSLayoutConstraint.activate(constraints)
+        sideConstraints = [
+            panelHost.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            panelHost.widthAnchor.constraint(equalToConstant: 340),
+        ]
         captionsBar.addAction(UIAction { [weak self] _ in self?.togglePanel(.transcript, forceOpen: true) }, for: .touchUpInside)
         view.insertSubview(captionsBar, belowSubview: panelHost)
         captionsBar.translatesAutoresizingMaskIntoConstraints = false
@@ -306,10 +366,23 @@ final class MeetingViewController: UIViewController {
             captionsBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
             captionsWidth,
         ])
-        if panelHost.isSheet {
-            view.insertSubview(panelHost.backdrop, belowSubview: panelHost)
-            panelHost.backdrop.pinEdges(to: view)
+        view.insertSubview(panelHost.backdrop, belowSubview: panelHost)
+        panelHost.backdrop.pinEdges(to: view)
+    }
+
+    /// VoiceOver: after a panel closes, focus returns to the dock button that opened it.
+    private func focusAfterClosing(_ kinds: [PanelKind]) {
+        let target: UIView
+        switch kinds.first {
+        case .people?: target = peopleButton
+        case .chat?: target = chatButton
+        default: target = moreButton
         }
+        UIAccessibility.post(notification: .screenChanged, argument: target)
+    }
+
+    @objc private func voiceOverChanged() {
+        if UIAccessibility.isVoiceOverRunning { setDockHidden(false) }
     }
 
     /// Chat: the panel's bottom moves to the keyboard's top. The sheet's top stays a third down unless
@@ -337,6 +410,7 @@ final class MeetingViewController: UIViewController {
         model.chatPanelOpen = panelHost.isOpen(.chat)
         if panelHost.open.isEmpty {
             view.endEditing(true)
+            becomeFirstResponder()
             scheduleAutoHide()
         } else {
             setDockHidden(false)
@@ -384,6 +458,7 @@ final class MeetingViewController: UIViewController {
             renderConnection()
         case .timer, .started:
             timerLabel.text = MeetingClock.format(seconds: model.elapsedSeconds)
+            updateTitleAccessibility()
         case let .reaction(_, emoji, sender):
             stage.floatReaction(emoji, sender: sender)
         case .hands:
@@ -457,9 +532,9 @@ final class MeetingViewController: UIViewController {
         shareButton.setIcon(sharing ? Icon.screenShareOff(22) : Icon.screenShare(22), label: sharing ? Str.stopShare : Str.share)
         shareButton.setState(on: sharing, enabled: !model.contentDisabled && !model.replicaDemoted)
         peopleButton.setState(on: panelHost.isOpen(.people), enabled: true)
-        peopleButton.badge.setCount(model.peopleCount)
+        peopleButton.setBadge(model.peopleCount, spoken: Str.peopleCount(model.peopleCount))
         chatButton.setState(on: panelHost.isOpen(.chat), enabled: true)
-        chatButton.badge.setCount(model.unreadChat)
+        chatButton.setBadge(model.unreadChat, spoken: Str.unreadCount(model.unreadChat))
         holdBanner.isHidden = !model.isOnHold
     }
 
@@ -491,6 +566,10 @@ final class MeetingViewController: UIViewController {
     private func renderBanner() {
         let alone = model.peopleCount <= 1 && model.startedAt != nil
         banner.isHidden = !alone || bannerDismissed
+        updateTitleAccessibility()
+    }
+
+    private func updateTitleAccessibility() {
         titlePill.accessibilityLabel = "\(Str.meetingDetails): \(model.meetingTitle), \(MeetingClock.format(seconds: model.elapsedSeconds))"
     }
 
@@ -502,7 +581,7 @@ final class MeetingViewController: UIViewController {
     }
 
     private var autoHideAllowed: Bool {
-        isCompact && presentedViewController == nil && !UIAccessibility.isVoiceOverRunning && !panelOpen
+        phoneLayout && presentedViewController == nil && !UIAccessibility.isVoiceOverRunning && !panelOpen
     }
 
     /// The dock never hides while a panel is open.
@@ -593,7 +672,7 @@ final class MeetingViewController: UIViewController {
             self?.showMeetingDetails()
         }))
         items.append(SheetItem.action(SheetAction(Str.audioOptions, icon: Icon.mic(16)) { [weak self] in self?.openAudioOptions() }))
-        if isCompact {
+        if phoneLayout {
             items.append(moreShareItem())
         }
         if !model.videoDisabled {
@@ -749,7 +828,7 @@ final class MeetingViewController: UIViewController {
                                                   keepOpen: true) { [weak self] in
             self?.model.togglePlaybackMute()
         }))
-        SheetViewController.present(from: self, title: Str.microphone, items: items)
+        SheetViewController.present(from: self, title: Str.audioOptions, items: items)
     }
 
     private func openCameraOptions() {
@@ -797,6 +876,7 @@ final class MeetingViewController: UIViewController {
             dialog = DialogViewController(title: Str.endTitle, body: Str.endBody, buttons: [
                 DialogButton(title: Str.cancel, style: .ghost),
                 DialogButton(title: Str.endForEveryone, style: .danger, identifier: "buttonEndConfirm") { [weak self] in
+                    Haptics.warning()
                     self?.model.endForEveryone()
                 },
             ])
@@ -807,6 +887,7 @@ final class MeetingViewController: UIViewController {
                     self?.confirmLeave(endForm: true)
                 },
                 DialogButton(title: Str.leave, style: .danger, identifier: "buttonLeaveConfirm") { [weak self] in
+                    Haptics.warning()
                     self?.model.leave()
                 },
             ])
@@ -833,7 +914,7 @@ final class MeetingViewController: UIViewController {
         }
         row(Str.title, model.meetingTitle)
         let regionName = DemoRegions.displayName(model.mediaRegion)
-        row(Str.mediaRegion, regionName == model.mediaRegion ? regionName : "\(regionName) (\(model.mediaRegion))")
+        row(Str.mediaRegion, regionName == model.mediaRegion ? regionName : Str.regionWithCode(regionName, model.mediaRegion))
         if config.bool(.developerMode) {
             row(Str.meetingId, model.chimeMeetingId, mono: true)
             row(Str.yourAttendeeId, model.localAttendeeId, mono: true)
@@ -841,8 +922,11 @@ final class MeetingViewController: UIViewController {
         row(Str.joinLink, joinLink, mono: true)
         let dialog = DialogViewController(title: Str.meetingDetails, body: nil, content: grid, buttons: [
             DialogButton(title: Str.close, style: .ghost),
-            DialogButton(title: Str.copyJoinLink, style: .primary, identifier: "buttonCopyJoinLink") { [weak self] in
+            DialogButton(title: Str.copyJoinLink, style: .ghost, identifier: "buttonCopyJoinLink") { [weak self] in
                 self?.copyJoinLink()
+            },
+            DialogButton(title: Str.shareJoinLink, style: .primary, identifier: "buttonShareJoinLink") { [weak self] in
+                self?.shareJoinLink(from: nil)
             },
         ])
         topmostPresented().present(dialog, animated: true)
@@ -852,6 +936,69 @@ final class MeetingViewController: UIViewController {
         UIPasteboard.general.string = joinLink
         ToastCenter.shared.show(Str.joinLinkCopied, durationMs: 2500)
     }
+
+    /// The system share sheet for the join link; on iPad it points at `source`, else the screen centre.
+    func shareJoinLink(from source: UIView?) {
+        let item: Any = URL(string: joinLink) ?? joinLink
+        let activity = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            if let source = source, source.window != nil {
+                popover.sourceView = source
+                popover.sourceRect = source.bounds
+            } else {
+                popover.sourceView = view
+                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+                popover.permittedArrowDirections = []
+            }
+        }
+        topmostPresented().present(activity, animated: true)
+    }
+
+    // MARK: Picture in picture (iOS 15+, see `MeetingPictureInPicture`)
+
+    private func setUpPictureInPicture() {
+        guard #available(iOS 15.0, *), let pip = MeetingPictureInPicture(sourceView: stage) else { return }
+        pip.onShowing = { [weak self] attendeeId in self?.model.pictureInPictureAttendee = attendeeId }
+        pictureInPicture = pip
+        updatePictureInPicture()
+    }
+
+    private func updatePictureInPicture() {
+        guard #available(iOS 15.0, *), let pip = pictureInPicture as? MeetingPictureInPicture else { return }
+        pip.follow(stage.pictureInPictureSource(preferring: pip.isActive ? pip.attendeeId : nil))
+    }
+
+    // MARK: Keyboard shortcuts (iPad)
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var commands = [
+            shortcut("a", [.command, .shift], #selector(shortcutMute), Str.keyMute),
+            shortcut("v", [.command, .shift], #selector(shortcutVideo), Str.keyVideo),
+            shortcut("p", [.command, .shift], #selector(shortcutPeople), Str.keyPeople),
+            shortcut("c", [.command, .shift], #selector(shortcutChat), Str.keyChat),
+            shortcut("w", [.command], #selector(shortcutLeave), Str.keyLeave),
+        ]
+        if !panelHost.open.isEmpty {
+            commands.append(shortcut(UIKeyCommand.inputEscape, [], #selector(shortcutClosePanel), Str.keyClosePanel))
+        }
+        return commands
+    }
+
+    private func shortcut(_ input: String, _ flags: UIKeyModifierFlags, _ action: Selector, _ title: String) -> UIKeyCommand {
+        let command = UIKeyCommand(input: input, modifierFlags: flags, action: action)
+        command.title = title
+        command.discoverabilityTitle = title
+        return command
+    }
+
+    @objc private func shortcutMute() { toggleMute() }
+    @objc private func shortcutVideo() { toggleCamera() }
+    @objc private func shortcutPeople() { dockTapped { togglePanel(.people) } }
+    @objc private func shortcutChat() { dockTapped { togglePanel(.chat) } }
+    @objc private func shortcutLeave() { confirmLeave(endForm: false) }
+    @objc private func shortcutClosePanel() { panelHost.closeAll() }
 }
 
 /// A dock button (`.dock-button`, 44 x 44 icon-only on phones): device off = danger tint,
@@ -864,6 +1011,7 @@ final class DockButton: UIControl {
     let badge = BadgeLabel()
     private let dot = UIView()
     private var on = true
+    private var spokenBadge: String?
 
     init(kind: Kind) {
         self.kind = kind
@@ -928,8 +1076,20 @@ final class DockButton: UIControl {
     func setState(on: Bool, enabled: Bool) {
         self.on = on
         isEnabled = enabled
-        accessibilityValue = kind == .feature ? (on ? "on" : "off") : nil
+        updateValue()
         applyColors()
+    }
+
+    /// The badge count, also read by VoiceOver after the on / off state ("on, 5 people").
+    func setBadge(_ count: Int, spoken: String) {
+        badge.setCount(count)
+        spokenBadge = count > 0 ? spoken : nil
+        updateValue()
+    }
+
+    private func updateValue() {
+        let parts = [kind == .feature ? (on ? "on" : "off") : nil, spokenBadge].compactMap { $0 }
+        accessibilityValue = parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     func showDot(_ visible: Bool) {

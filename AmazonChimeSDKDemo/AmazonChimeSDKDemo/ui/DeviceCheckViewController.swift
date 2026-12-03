@@ -39,7 +39,7 @@ final class DeviceCheckViewController: UIViewController {
     private let cameraPicker = SelectButton(icon: Icon.video(16))
     private let micProblem = ProblemLine()
     private let cameraProblem = ProblemLine()
-    private let backButton = DemoButton(Str.back, style: .ghost)
+    private let backButton = DemoButton(Str.back, style: .ghost, large: true)
     private let joinButton = DemoButton(Str.joinNow, style: .primary, large: true)
     private let progress = ProgressStrip()
     private let levelMeter = MicLevelMeter()
@@ -251,14 +251,22 @@ final class DeviceCheckViewController: UIViewController {
         ])
     }
 
+    /// `Str.joiningMeetingAs` with the meeting and the name in bold.
     private func joiningText() -> NSAttributedString {
         let regular: [NSAttributedString.Key: Any] = [.font: Fonts.body(14), .foregroundColor: Palette.textMuted]
         let bold: [NSAttributedString.Key: Any] = [.font: Fonts.body(14, .semibold), .foregroundColor: Palette.text]
-        let text = NSMutableAttributedString(string: "Joining ", attributes: regular)
-        text.append(NSAttributedString(string: model.meetingTitle, attributes: bold))
-        text.append(NSAttributedString(string: " as ", attributes: regular))
-        text.append(NSAttributedString(string: model.selfName, attributes: bold))
-        text.append(NSAttributedString(string: ".", attributes: regular))
+        let text = NSMutableAttributedString()
+        var rest = Str.joiningMeetingAs
+        while let open = rest.range(of: "{"), let close = rest.range(of: "}", range: open.upperBound..<rest.endIndex) {
+            text.append(NSAttributedString(string: String(rest[..<open.lowerBound]), attributes: regular))
+            switch rest[open.upperBound..<close.lowerBound] {
+            case "meeting": text.append(NSAttributedString(string: model.meetingTitle, attributes: bold))
+            case "name": text.append(NSAttributedString(string: model.selfName, attributes: bold))
+            default: break
+            }
+            rest = String(rest[close.upperBound...])
+        }
+        text.append(NSAttributedString(string: rest, attributes: regular))
         return text
     }
 
@@ -532,6 +540,7 @@ final class DeviceCheckViewController: UIViewController {
         items.append(.custom(test))
         SheetViewController.present(from: self, title: Str.microphone, items: items) { [weak self] in
             self?.levelMeter.stop()
+            self?.micTester.cancel()
             self?.refreshPickers()
         }
     }
@@ -577,6 +586,7 @@ final class DeviceCheckViewController: UIViewController {
     private func join() {
         guard !joining else { return }
         joining = true
+        Haptics.toggle()
         // Its signaling socket uses this attendee's join token: close it before audio starts.
         connectionCheck.cancel()
         // The footer keeps the status slot so Back and Join now stay put.

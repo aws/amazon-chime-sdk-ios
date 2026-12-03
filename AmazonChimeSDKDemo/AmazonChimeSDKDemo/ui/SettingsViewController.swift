@@ -284,7 +284,7 @@ final class SettingsViewController: UIViewController {
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 56),
-            button.heightAnchor.constraint(equalToConstant: 35),
+            button.heightAnchor.constraint(equalToConstant: 44),
         ])
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button

@@ -55,6 +55,8 @@ enum Str {
     static let back = "Back"
     static let joinNow = "Join now"
     static let joining = "Joining"
+    /// `{meeting}` and `{name}` are shown in bold.
+    static let joiningMeetingAs = "Joining {meeting} as {name}."
     static let cameraIsOff = "Camera is off"
     static let cameraUnavailable = "Camera unavailable"
     static let joinWithMicOn = "Join with microphone on"
@@ -92,7 +94,7 @@ enum Str {
     static let tryAgain = "Try again"
 
     // MARK: Connection check (spec 2.6)
-    static let connectionChecking = "Verifying Network"
+    static let connectionChecking = "Checking your connection…"
     static let connectionReady = "Your connection is ready"
     static let connectionTcpOnly = "UDP is blocked, so audio and video will go over TCP, which can add delay."
     static let connectionBlockedAll = "Neither UDP nor TCP reaches the media servers. Allow UDP 3478 or TCP 443 to *.chime.aws."
@@ -111,6 +113,16 @@ enum Str {
     static let stopShare = "Stop share"
     static let shareScreen = "Share screen"
     static let stopSharing = "Stop sharing"
+    static func peopleCount(_ count: Int) -> String { count == 1 ? "1 person" : "\(count) people" }
+    static func unreadCount(_ count: Int) -> String { "\(count) unread" }
+
+    // MARK: Keyboard shortcuts (iPad)
+    static let keyMute = "Mute or unmute"
+    static let keyVideo = "Start or stop video"
+    static let keyPeople = "Show or hide people"
+    static let keyChat = "Show or hide chat"
+    static let keyLeave = "Leave the meeting"
+    static let keyClosePanel = "Close the panel"
     static let people = "People"
     static let chat = "Chat"
     static let more = "More"
@@ -135,6 +147,8 @@ enum Str {
     static let weakConnectionShort = "Weak connection"
     static let reconnecting = "Reconnecting"
     static func mediaRegionCode(_ code: String) -> String { "Media region: \(code)" }
+    static func regionWithCode(_ name: String, _ code: String) -> String { "\(name) · \(code)" }
+    static let shareJoinLink = "Share join link"
     static let close = "Close"
     static let done = "Done"
     static let cancel = "Cancel"
@@ -217,6 +231,7 @@ enum Str {
     static let closePeople = "Close people"
     static let closeChat = "Close chat"
     static let closeTranscript = "Close transcript"
+    static let transcriptEmpty = "Captions will appear here."
     static let closeMediaMetrics = "Close media metrics"
     static let mediaMetrics = "Media metrics"
     static let messageEveryone = "Message everyone"
