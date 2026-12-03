@@ -68,6 +68,26 @@ final class VideoModel: NSObject {
         DispatchQueue.main.async { self.updatePreviewMirror() }
     }
 
+    var captureFormat: VideoCaptureFormat { camera.format }
+
+    /// The current camera's capture sizes up to the meeting's maximum, one per size, largest first, at
+    /// the current frame rate or lower.
+    func captureFormats(maxWidth: Int, maxHeight: Int) -> [VideoCaptureFormat] {
+        guard let device = camera.device ?? cameras.first else { return [] }
+        let frameRate = camera.format.maxFrameRate
+        var seen = Set<String>()
+        return MediaDevice.listSupportedVideoCaptureFormats(mediaDevice: device)
+            .filter { max($0.width, $0.height) <= max(maxWidth, maxHeight) && min($0.width, $0.height) <= min(maxWidth, maxHeight) }
+            .sorted { $0.width * $0.height > $1.width * $1.height }
+            .filter { seen.insert("\($0.width)x\($0.height)").inserted }
+            .map { VideoCaptureFormat(width: $0.width, height: $0.height, maxFrameRate: min($0.maxFrameRate, frameRate)) }
+    }
+
+    /// Restarts a running camera at the new size.
+    func selectFormat(_ format: VideoCaptureFormat) {
+        cameraQueue.async { self.camera.format = format }
+    }
+
     static func label(of device: MediaDevice) -> String {
         switch device.type {
         case .videoFrontCamera: return Str.frontCamera

@@ -84,6 +84,8 @@ enum Str {
     static let playTestSound = "Play test sound"
     static let playTestSoundDescription = "A short tone on this speaker"
     static let deviceSelectionUnavailable = "Device selection unavailable"
+    static let resolution = "Resolution"
+    static func resolutionValue(_ width: Int, _ height: Int) -> String { "\(width) × \(height)" }
     static let frontCamera = "Front camera"
     static let backCamera = "Back camera"
     // Device problem lines (spec 2.4, mobile wording for "Blocked for this site.")

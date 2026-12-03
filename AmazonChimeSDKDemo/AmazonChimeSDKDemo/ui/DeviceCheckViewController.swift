@@ -34,19 +34,14 @@ final class DeviceCheckViewController: UIViewController {
     private let connectionSpinner = UIActivityIndicatorView(style: .medium)
     private let connectionLabel = UILabel.make(nil, font: Fonts.small, color: Palette.textMuted, lines: 0)
     private var configToken: UUID?
-    private let microphonePicker = SelectButton(icon: Icon.mic(16))
-    private let speakerPicker = SelectButton(icon: Icon.volume(16))
-    private let cameraPicker = SelectButton(icon: Icon.video(16))
+    private lazy var pickers = DevicePickers(model: model, config: config, inMeeting: false, levelInSheet: true)
     private let micProblem = ProblemLine()
     private let cameraProblem = ProblemLine()
     private let backButton = DemoButton(Str.back, style: .ghost, large: true)
     private let joinButton = DemoButton(Str.joinNow, style: .primary, large: true)
     private let progress = ProgressStrip()
-    private let levelMeter = MicLevelMeter()
-    private let micTester = MicTester()
     private var connectionPending = false
     private var connectionCancelled = false
-    private let testTone = TestTone()
     private var micOn: Bool
     private var cameraOn: Bool
     private var cameraProblemState: VideoModel.CameraProblem?
@@ -95,6 +90,9 @@ final class DeviceCheckViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Back from Settings, which shows the camera in its own preview while it is open.
+        if cameraOn && !joining { model.videoModel.attachPreview(preview) }
+        refreshPickers()
         // Presenting Settings full screen cancelled a check that had not answered yet.
         if connectionCancelled && !joining {
             connectionCancelled = false
@@ -183,9 +181,7 @@ final class DeviceCheckViewController: UIViewController {
             toggles.bottomAnchor.constraint(equalTo: previewFrame.bottomAnchor, constant: -Metrics.space3),
         ])
 
-        microphonePicker.addAction(UIAction { [weak self] _ in self?.openMicrophoneMenu() }, for: .touchUpInside)
-        speakerPicker.addAction(UIAction { [weak self] _ in self?.openSpeakerMenu() }, for: .touchUpInside)
-        cameraPicker.addAction(UIAction { [weak self] _ in self?.openCameraMenu() }, for: .touchUpInside)
+        pickers.presenter = self
         micProblem.onAction = { Permissions.openAppSettings() }
         cameraProblem.onAction = { Permissions.openAppSettings() }
 
@@ -284,11 +280,11 @@ final class DeviceCheckViewController: UIViewController {
         backgroundPicker.accessibilityIdentifier = "pickerBackground"
         backgroundPicker.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
-            MeetingModule.shared().presentSettings(from: self, tab: .video)
+            MeetingModule.shared().presentSettings(from: self, tab: .video, devices: self.model)
         }, for: .touchUpInside)
-        var rows = [labeled(Str.microphone, microphonePicker, micProblem),
-                    labeled(Str.speaker, speakerPicker, nil),
-                    labeled(Str.camera, cameraPicker, cameraProblem)]
+        var rows = [labeled(Str.microphone, pickers.microphone, micProblem),
+                    labeled(Str.speaker, pickers.speaker, nil),
+                    labeled(Str.camera, pickers.camera, cameraProblem)]
         if !model.videoDisabled {
             rows.append(labeled(Str.backgroundEffect, backgroundPicker, nil))
         }
@@ -479,15 +475,7 @@ final class DeviceCheckViewController: UIViewController {
     // MARK: Pickers
 
     private func refreshPickers() {
-        let active = model.activeAudioDevice
-        let input = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
-        microphonePicker.setValue(input ?? active?.label ?? Str.deviceSelectionUnavailable, accessibilityName: Str.microphone)
-        speakerPicker.setValue(model.selectedAudioDevice?.label ?? active?.label ?? Str.deviceSelectionUnavailable,
-                               accessibilityName: Str.speaker)
-        let camera = model.videoModel.currentCamera
-        cameraPicker.setValue(camera.map { VideoModel.label(of: $0) } ?? Str.deviceSelectionUnavailable,
-                              accessibilityName: Str.camera)
-        cameraPicker.isEnabled = !model.videoDisabled
+        pickers.refresh()
     }
 
     private func restoreCamera() {
@@ -497,88 +485,10 @@ final class DeviceCheckViewController: UIViewController {
         }
     }
 
-    private func openMicrophoneMenu() {
-        let levelRow = UIStackView()
-        let levelIcon = UIImageView(image: Icon.audioLines()?.withRenderingMode(.alwaysTemplate))
-        levelIcon.tintColor = Palette.textMuted
-        let bar = LevelBar()
-        levelRow.addArrangedSubview(levelIcon)
-        levelRow.addArrangedSubview(bar)
-        levelRow.spacing = 10
-        levelRow.alignment = .center
-        levelRow.isLayoutMarginsRelativeArrangement = true
-        levelRow.layoutMargins = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
-        levelRow.isAccessibilityElement = true
-        levelRow.accessibilityLabel = Str.inputLevel
-        levelMeter.onLevel = { [weak bar] percent in bar?.setLevel(percent: percent) }
-        levelMeter.start()
-
-        let test = SheetRow(action: SheetAction(micTester.isRunning ? Str.playing : Str.testMicrophone,
-                                                detail: Str.testMicrophoneDescription, icon: Icon.circleDot(),
-                                                enabled: !micTester.isRunning && Permissions.micStatus == .granted,
-                                                handler: {})) { [weak self] _ in
-            guard let self = self else { return }
-            self.levelMeter.stop()
-            self.micTester.start()
-        }
-        micTester.onLabel = { [weak self, weak test, weak levelRow] label in
-            test?.setTitle(label ?? Str.testMicrophone, enabled: label == nil)
-            if label == nil, levelRow?.window != nil { self?.levelMeter.start() }
-        }
-        micTester.onFailure = { message in ToastCenter.shared.show(message) }
-
-        var items: [SheetItem] = [
-            .note(Str.microphoneRouteNote),
-            SheetItem.action(SheetAction(Str.noiseSuppression, detail: Str.noiseSuppressionDescription, icon: Icon.audioLines(),
-                                checked: config.bool(.noiseSuppression), keepOpen: true) { [weak self] in
-                    guard let self = self else { return }
-                    self.config.set(.noiseSuppression, bool: !self.config.bool(.noiseSuppression))
-                }),
-            .separator,
-        ]
-        if Permissions.micStatus == .granted {
-            items.append(.custom(levelRow))
-        } else {
-            levelMeter.stop()
-            items.append(.note(Str.accessOff(Str.microphone)))
-        }
-        items.append(.custom(test))
-        SheetViewController.present(from: self, title: Str.microphone, items: items) { [weak self] in
-            self?.levelMeter.stop()
-            self?.micTester.cancel()
-            self?.refreshPickers()
-        }
-    }
-
-    private func openSpeakerMenu() {
-        var items = DeviceMenu.speakers(model) { [weak self] in self?.refreshPickers() }
-        items.append(.separator)
-        let tone = SheetRow(action: SheetAction(Str.playTestSound, detail: Str.playTestSoundDescription, icon: Icon.play(),
-                                                handler: {})) { [weak self] row in
-            self?.testTone.play()
-            row.setTitle(Str.playing, enabled: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(TestTone.playMs)) { [weak row] in
-                row?.setTitle(Str.playTestSound, enabled: true)
-            }
-        }
-        items.append(.custom(tone))
-        SheetViewController.present(from: self, title: Str.speaker, items: items) { [weak self] in self?.refreshPickers() }
-    }
-
-    private func openCameraMenu() {
-        let items = DeviceMenu.cameras(model.videoModel) { [weak self] device in
-            self?.config.remember("device.videoInput", device.type.description)
-            self?.refreshPickers()
-        }
-        SheetViewController.present(from: self, title: Str.camera, items: items)
-    }
-
     // MARK: Back / Join
 
     private func stopTools() {
-        levelMeter.stop()
-        micTester.cancel()
-        testTone.stop()
+        pickers.stop()
     }
 
     private func back() {

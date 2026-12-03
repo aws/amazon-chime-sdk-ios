@@ -22,10 +22,22 @@ final class SettingsViewController: UIViewController {
     private let developerSwitch = UISwitch()
     private var token: UUID?
     private var editingText = false
+    // Device rows (Audio: Devices, Video: Camera), when there is a meeting to take the devices from.
+    private weak var devicesModel: MeetingModel?
+    private var pickers: DevicePickers?
+    private let cameraFrame = UIView()
+    private let cameraPreview = DefaultVideoRenderView()
+    private let cameraOffLabel = UILabel.make(Str.cameraIsOff, font: Fonts.body(14), color: Palette.tileFg, align: .center)
+    private let inputLevelRow = UIStackView()
+    private let inputLevelBar = LevelBar()
+    private let micProblem = ProblemLine()
+    private var levelRunning = false
+    private var previewAttached = false
 
-    init(config: DemoConfig, meeting: MeetingModel?, initialTab: OptionGroup) {
+    init(config: DemoConfig, meeting: MeetingModel?, devices: MeetingModel?, initialTab: OptionGroup) {
         self.config = config
         self.meeting = meeting
+        devicesModel = devices
         currentGroup = initialTab
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
@@ -44,6 +56,7 @@ final class SettingsViewController: UIViewController {
         view.backgroundColor = Palette.bgElevated
         overrideUserInterfaceStyle = MeetingModule.shared().root.overrideUserInterfaceStyle
         buildLayout()
+        buildDeviceViews()
         token = config.addListener { [weak self] key in
             guard let self = self, !self.editingText else { return }
             if key == .theme {
@@ -154,7 +167,8 @@ final class SettingsViewController: UIViewController {
 
     private func visibleTabs() -> [OptionGroup] {
         OptionGroup.allCases.filter { group in
-            group == .general || group == .video || DemoOptions.all.contains { $0.group == group && visible($0) }
+            group == .general || group == .video || (group == .audio && devicesModel != nil)
+                || DemoOptions.all.contains { $0.group == group && visible($0) }
         }
     }
 
@@ -211,10 +225,128 @@ final class SettingsViewController: UIViewController {
         if currentGroup == .general {
             rows.addArrangedSubview(generalActions())
         }
+        updateDeviceTools()
     }
 
-    /// Feature rows ahead of the schema rows (device pickers on the Video tab arrive with the gallery).
-    private func contributedRows(_ group: OptionGroup) -> [UIView] { [] }
+    // MARK: Devices
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pickers?.stop()
+        levelRunning = false
+        detachPreview()
+    }
+
+    /// The device page's pickers and a camera preview; built once and re-added on every render.
+    private func buildDeviceViews() {
+        guard let model = devicesModel else { return }
+        let pickers = DevicePickers(model: model, config: config, inMeeting: inMeeting, levelInSheet: false)
+        pickers.presenter = self
+        pickers.onMicTestFinished = { [weak self] in
+            self?.levelRunning = false
+            self?.updateDeviceTools()
+        }
+        self.pickers = pickers
+        let levelIcon = UIImageView(image: Icon.audioLines()?.withRenderingMode(.alwaysTemplate))
+        levelIcon.tintColor = Palette.textMuted
+        inputLevelRow.addArrangedSubview(levelIcon)
+        inputLevelRow.addArrangedSubview(inputLevelBar)
+        inputLevelRow.spacing = 10
+        inputLevelRow.alignment = .center
+        inputLevelRow.isLayoutMarginsRelativeArrangement = true
+        inputLevelRow.layoutMargins = UIEdgeInsets(top: 10, left: 4, bottom: 4, right: 4)
+        inputLevelRow.isAccessibilityElement = true
+        inputLevelRow.accessibilityLabel = Str.inputLevel
+        micProblem.onAction = { Permissions.openAppSettings() }
+        if micBlocked {
+            micProblem.show(Str.accessOff(Str.microphone), action: Permissions.micDenied ? Str.openSettings : nil)
+        }
+        cameraFrame.backgroundColor = Palette.tileBg
+        cameraFrame.layer.cornerRadius = Metrics.radiusL
+        cameraFrame.clipsToBounds = true
+        cameraPreview.contentMode = .scaleAspectFill
+        cameraPreview.accessibilityIdentifier = "settingsCameraPreview"
+        cameraFrame.addSubview(cameraPreview)
+        cameraPreview.pinEdges(to: cameraFrame)
+        cameraOffLabel.translatesAutoresizingMaskIntoConstraints = false
+        cameraFrame.addSubview(cameraOffLabel)
+        cameraFrame.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            cameraFrame.heightAnchor.constraint(equalToConstant: 260),
+            cameraOffLabel.centerXAnchor.constraint(equalTo: cameraFrame.centerXAnchor),
+            cameraOffLabel.centerYAnchor.constraint(equalTo: cameraFrame.centerYAnchor),
+        ])
+    }
+
+    private var micBlocked: Bool {
+        Permissions.micStatus != .granted || (devicesModel?.listenOnly ?? false)
+    }
+
+    /// Ahead of the schema rows. Audio: Devices (Microphone with its level, Speaker). Video: Camera
+    /// (preview, Camera, and Resolution for developers).
+    private func contributedRows(_ group: OptionGroup) -> [UIView] {
+        guard let model = devicesModel, let pickers = pickers else { return [] }
+        switch group {
+        case .audio:
+            var views: [UIView] = [sectionTitle(Str.devicesSection), deviceField(Str.microphone, pickers.microphone)]
+            if micBlocked {
+                views.append(micProblem)
+            } else {
+                views.append(inputLevelRow)
+            }
+            views.append(deviceField(Str.speaker, pickers.speaker))
+            return views
+        case .video:
+            guard !model.videoDisabled else { return [] }
+            var views: [UIView] = [sectionTitle(Str.cameraSection), cameraFrame, deviceField(Str.camera, pickers.camera)]
+            if config.bool(.developerMode) {
+                views.append(deviceField(Str.resolution, pickers.resolution))
+            }
+            return views
+        default:
+            return []
+        }
+    }
+
+    private func deviceField(_ title: String, _ control: UIView) -> UIView {
+        let label = UILabel.make(title, font: Fonts.fieldLabel, color: Palette.textMuted)
+        label.isAccessibilityElement = false
+        let stack = UIStackView(arrangedSubviews: [label, control])
+        stack.axis = .vertical
+        stack.spacing = 6
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.layoutMargins = UIEdgeInsets(top: 12, left: 0, bottom: 0, right: 0)
+        return stack
+    }
+
+    /// The level runs while the Audio tab shows; the preview while the Video tab shows and the camera is on.
+    private func updateDeviceTools() {
+        guard let model = devicesModel, let pickers = pickers else { return }
+        pickers.refresh()
+        let wantsLevel = currentGroup == .audio && !micBlocked
+        if wantsLevel && !levelRunning {
+            levelRunning = true
+            pickers.level.start { [weak self] percent in self?.inputLevelBar.setLevel(percent: percent) }
+        } else if !wantsLevel && levelRunning {
+            levelRunning = false
+            pickers.level.stop()
+        }
+        let showPreview = currentGroup == .video && model.videoModel.isCameraRunning
+        cameraOffLabel.isHidden = showPreview
+        cameraPreview.isHidden = !showPreview
+        if showPreview && !previewAttached {
+            previewAttached = true
+            model.videoModel.attachPreview(cameraPreview)
+        } else if !showPreview {
+            detachPreview()
+        }
+    }
+
+    private func detachPreview() {
+        guard previewAttached else { return }
+        previewAttached = false
+        devicesModel?.videoModel.attachPreview(nil)
+    }
 
     /// The JS demo's colour presets (`devices/BackgroundImagePicker.ts`).
     static let backgroundColors: [(String, String)] = Array(zip(Str.colorNames,

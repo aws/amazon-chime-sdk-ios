@@ -287,8 +287,11 @@ final class MeetingModule {
 
     // MARK: Settings
 
-    func presentSettings(from presenter: UIViewController, tab: OptionGroup = .general, meeting: MeetingModel? = nil) {
-        let settings = SettingsViewController(config: config, meeting: meeting, initialTab: tab)
+    /// `devices`: the meeting whose microphone, speaker and camera Settings shows (the device page passes
+    /// its meeting before join; in the meeting it is `meeting`).
+    func presentSettings(from presenter: UIViewController, tab: OptionGroup = .general, meeting: MeetingModel? = nil,
+                         devices: MeetingModel? = nil) {
+        let settings = SettingsViewController(config: config, meeting: meeting, devices: devices ?? meeting, initialTab: tab)
         presenter.topmostPresented().present(settings, animated: true)
     }
 
