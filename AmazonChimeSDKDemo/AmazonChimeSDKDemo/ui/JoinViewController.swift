@@ -33,6 +33,7 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
     private var region: String
     private var nearestRequested = false
     private var meetingFromLink: String
+    private var statusHeight: NSLayoutConstraint?
 
     init(config: DemoConfig) {
         self.config = config
@@ -112,7 +113,13 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         nameField.delegate = self
         nameField.textContentType = .name
 
+        // Two lines tall whatever it says (or while the lookup runs), text centred, so Continue below it
+        // stays put between an existing meeting, a new one and the lookup.
         status.isHidden = true
+        status.label.numberOfLines = 2
+        let height = status.heightAnchor.constraint(equalToConstant: statusBoxHeight())
+        height.isActive = true
+        statusHeight = height
         regionButton.addAction(UIAction { [weak self] _ in self?.pickRegion() }, for: .touchUpInside)
         regionField.axis = .vertical
         regionField.spacing = 6
@@ -184,6 +191,18 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         ])
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Follows Dynamic Type.
+        let height = statusBoxHeight()
+        if statusHeight?.constant != height { statusHeight?.constant = height }
+    }
+
+    /// Two lines of the status text plus the pill's 8 pt top and bottom padding.
+    private func statusBoxHeight() -> CGFloat {
+        ceil(status.label.font.lineHeight * 2) + 16
+    }
+
     private func fieldLabel(_ text: String) -> UILabel {
         let label = UILabel.make(text, font: Fonts.fieldLabel, color: Palette.textMuted)
         label.isAccessibilityElement = false
@@ -232,19 +251,20 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         let title = (meetingField.text ?? "").trimmingCharacters(in: .whitespaces)
         let newMeeting = !title.isEmpty && meetingExists == false
         UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) {
+            // The box is there as soon as a meeting is entered; it is empty while the lookup runs.
+            self.status.isHidden = title.isEmpty
+            self.status.isAccessibilityElement = !title.isEmpty && self.meetingExists != nil
             switch self.meetingExists {
             case .some(true):
-                self.status.isHidden = false
                 self.status.show(Str.meetingExists(DemoRegions.displayName(self.region)), kind: .live)
-            case .some(false) where !title.isEmpty:
-                self.status.isHidden = false
+            case .some(false):
                 if !self.meetingFromLink.isEmpty && title == self.meetingFromLink {
                     self.status.show(Str.meetingNotRunning, kind: .warning)
                 } else {
                     self.status.show(Str.meetingNew, kind: .plain)
                 }
-            default:
-                self.status.isHidden = true
+            case .none:
+                self.status.show("", kind: .plain)
             }
         }
         // No animation: it appears or disappears in place under Continue.
