@@ -145,6 +145,14 @@ final class MeetingModel: NSObject {
         }
     }
     private var backgroundVideo: [String] { pictureInPictureAttendee.map { [$0] } ?? [] }
+    /// Video-call picture in picture exists on this device (set by the meeting screen).
+    var pictureInPictureAvailable = false
+    /// The picture-in-picture window is up or coming up.
+    var pictureInPictureActive = false {
+        didSet { if !pictureInPictureActive { stopVideoUnlessInPictureInPicture() } }
+    }
+    /// Your video kept running into the background for picture in picture.
+    private var videoKeptInBackground = false
     private var wasVideoOnBeforeBackground = false
 
     // Chat, captions, metrics
@@ -455,15 +463,27 @@ final class MeetingModel: NSObject {
         onEvent?(.stage)
     }
 
+    /// In the background your video stops, unless picture in picture shows it and the camera may keep
+    /// running there; it comes back on return.
     private func applyBackgroundState() {
         if isAppInBackground {
-            wasVideoOnBeforeBackground = isLocalVideoOn
-            if isLocalVideoOn {
-                videoModel.stopSending()
-                videoModel.stopCamera()
+            if isLocalVideoOn && pictureInPictureAvailable && videoModel.keepsRunningInPictureInPicture {
+                videoKeptInBackground = true
+                wasVideoOnBeforeBackground = false
+                // The window can come up just after this; without it the camera cannot run here.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    self?.stopVideoUnlessInPictureInPicture()
+                }
+            } else {
+                wasVideoOnBeforeBackground = isLocalVideoOn
+                if isLocalVideoOn {
+                    videoModel.stopSending()
+                    videoModel.stopCamera()
+                }
             }
             updateSubscriptions(force: backgroundVideo)
         } else {
+            videoKeptInBackground = false
             if wasVideoOnBeforeBackground && isLocalVideoOn {
                 videoModel.startCamera { [weak self] ok in
                     guard let self = self, ok else { return }
@@ -471,6 +491,17 @@ final class MeetingModel: NSObject {
                 }
             }
             replan()
+        }
+    }
+
+    /// Picture in picture closed (or never came up) while in the background: stop your video as usual.
+    private func stopVideoUnlessInPictureInPicture() {
+        guard isAppInBackground, videoKeptInBackground, !pictureInPictureActive else { return }
+        videoKeptInBackground = false
+        if isLocalVideoOn {
+            wasVideoOnBeforeBackground = true
+            videoModel.stopSending()
+            videoModel.stopCamera()
         }
     }
 

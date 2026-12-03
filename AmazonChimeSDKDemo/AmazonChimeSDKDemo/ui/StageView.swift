@@ -122,6 +122,14 @@ final class StageView: UIView {
         onRendered?()
     }
 
+    /// Your own camera tile's frames for picture in picture, while your video is on the stage.
+    func pictureInPictureSelf() -> FrameTee? {
+        guard let model = model, let tile = tiles[model.localAttendeeId], tile.kind == .video, tile.boundTileId != nil else {
+            return nil
+        }
+        return tile.frameTee
+    }
+
     /// The remote video for picture in picture: `preferred` while it is on the stage, else the
     /// featured remote video, else the first remote video.
     func pictureInPictureSource(preferring preferred: String?) -> (attendeeId: String, tee: FrameTee)? {
@@ -589,6 +597,10 @@ final class PipVideoView: UIView {
     /// The video's size changed (the window follows its aspect).
     var onVideoSize: ((CGSize) -> Void)?
     private var videoSize = CGSize.zero
+    /// Your front camera, drawn like your self view.
+    var mirrored = false {
+        didSet { if mirrored != oldValue { transform = mirrored ? CGAffineTransform(scaleX: -1, y: 1) : .identity } }
+    }
 
     private var displayLayer: AVSampleBufferDisplayLayer? { layer as? AVSampleBufferDisplayLayer }
 
@@ -641,7 +653,16 @@ final class PipVideoView: UIView {
     }
 }
 
-/// Video-call picture in picture for the meeting screen; the stage is the inline source view.
+/// One video in the call window: the tile it comes from and whether it is drawn mirrored.
+struct PictureInPictureVideo {
+    let attendeeId: String
+    let tee: FrameTee
+    let mirrored: Bool
+}
+
+/// Video-call picture in picture for the meeting screen; the stage is the inline source view. The window
+/// shows video only: the main video (a remote one, else your own) and, over a remote one, your own video
+/// as a small inset.
 @available(iOS 15.0, *)
 final class MeetingPictureInPicture: NSObject, AVPictureInPictureControllerDelegate {
     /// Off switch for this whole path.
@@ -650,62 +671,103 @@ final class MeetingPictureInPicture: NSObject, AVPictureInPictureControllerDeleg
     private let controller: AVPictureInPictureController
     private let callViewController: AVPictureInPictureVideoCallViewController
     private let video = PipVideoView()
-    private weak var source: FrameTee?
-    private(set) var attendeeId: String?
+    private let selfVideo = PipVideoView()
+    private var selfAspect: NSLayoutConstraint?
+    private var main: PictureInPictureVideo?
+    private var inset: PictureInPictureVideo?
     private(set) var isActive = false
-    /// The attendee shown while the window is up (nil when it closes): the meeting keeps that video
-    /// subscribed in the background.
-    var onShowing: ((String?) -> Void)?
+    /// The window opens (true) or closes, with the remote attendee it shows (the meeting keeps that
+    /// video subscribed in the background).
+    var onChange: ((Bool, String?) -> Void)?
 
-    init?(sourceView: UIView) {
+    private let ownAttendeeId: String
+    /// The main video's attendee when it is not you.
+    var remoteAttendeeId: String? { main.flatMap { $0.attendeeId == ownAttendeeId ? nil : $0.attendeeId } }
+
+    init?(sourceView: UIView, ownAttendeeId: String) {
         guard MeetingPictureInPicture.isEnabled, AVPictureInPictureController.isPictureInPictureSupported() else { return nil }
         let call = AVPictureInPictureVideoCallViewController()
         let content = AVPictureInPictureController.ContentSource(activeVideoCallSourceView: sourceView, contentViewController: call)
         callViewController = call
         controller = AVPictureInPictureController(contentSource: content)
+        self.ownAttendeeId = ownAttendeeId
         super.init()
-        callViewController.view.backgroundColor = Palette.tileBg
-        callViewController.view.addSubview(video)
-        video.pinEdges(to: callViewController.view)
+        let canvas: UIView = callViewController.view
+        canvas.backgroundColor = Palette.tileBg
+        canvas.addSubview(video)
+        video.pinEdges(to: canvas)
+        selfVideo.layer.cornerRadius = 8
+        selfVideo.clipsToBounds = true
+        selfVideo.isHidden = true
+        selfVideo.translatesAutoresizingMaskIntoConstraints = false
+        canvas.addSubview(selfVideo)
+        NSLayoutConstraint.activate([
+            selfVideo.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -6),
+            selfVideo.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -6),
+            selfVideo.widthAnchor.constraint(equalTo: canvas.widthAnchor, multiplier: 0.28),
+        ])
+        setSelfAspect(heightPerWidth: 16.0 / 9)
         callViewController.preferredContentSize = CGSize(width: 9, height: 16)
         video.onVideoSize = { [weak self] size in self?.callViewController.preferredContentSize = size }
+        selfVideo.onVideoSize = { [weak self] size in self?.setSelfAspect(heightPerWidth: size.height / max(1, size.width)) }
         controller.delegate = self
         controller.canStartPictureInPictureAutomaticallyFromInline = true
     }
 
-    /// Shows this tile's video (nil: none, the window shows the tile colour).
-    func follow(_ next: (attendeeId: String, tee: FrameTee)?) {
-        guard next?.tee !== source else { return }
-        source?.tap = nil
-        video.clear()
-        source = next?.tee
-        attendeeId = next?.attendeeId
-        let view = video
-        source?.tap = { [weak view] frame in view?.enqueue(frame) }
-        if isActive { onShowing?(attendeeId) }
+    private func setSelfAspect(heightPerWidth: CGFloat) {
+        selfAspect?.isActive = false
+        let aspect = selfVideo.heightAnchor.constraint(equalTo: selfVideo.widthAnchor, multiplier: heightPerWidth)
+        aspect.isActive = true
+        selfAspect = aspect
+    }
+
+    /// The main video (nil: none, the window shows the tile colour) and your own inset (only over a
+    /// remote main video).
+    func show(main nextMain: PictureInPictureVideo?, inset nextInset: PictureInPictureVideo?) {
+        let mainChanged = nextMain?.tee !== main?.tee
+        let insetChanged = nextInset?.tee !== inset?.tee
+        let mirrorChanged = nextMain?.mirrored != main?.mirrored || nextInset?.mirrored != inset?.mirrored
+        guard mainChanged || insetChanged || mirrorChanged else { return }
+        for old in [main?.tee, inset?.tee].compactMap({ $0 }) where old !== nextMain?.tee && old !== nextInset?.tee {
+            old.tap = nil
+        }
+        if mainChanged { video.clear() }
+        if insetChanged { selfVideo.clear() }
+        main = nextMain
+        inset = nextInset
+        let mainView = video
+        let insetView = selfVideo
+        main?.tee.tap = { [weak mainView] frame in mainView?.enqueue(frame) }
+        inset?.tee.tap = { [weak insetView] frame in insetView?.enqueue(frame) }
+        video.mirrored = nextMain?.mirrored ?? false
+        selfVideo.mirrored = nextInset?.mirrored ?? false
+        selfVideo.isHidden = nextInset == nil
+        if isActive { onChange?(true, remoteAttendeeId) }
     }
 
     /// Leaving the meeting screen: no more automatic start, close the window.
     func stop() {
         controller.canStartPictureInPictureAutomaticallyFromInline = false
         if controller.isPictureInPictureActive { controller.stopPictureInPicture() }
-        source?.tap = nil
-        source = nil
+        main?.tee.tap = nil
+        inset?.tee.tap = nil
+        main = nil
+        inset = nil
     }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         isActive = true
-        onShowing?(attendeeId)
+        onChange?(true, remoteAttendeeId)
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         isActive = false
-        onShowing?(nil)
+        onChange?(false, nil)
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                     failedToStartPictureInPictureWithError error: Error) {
         isActive = false
-        onShowing?(nil)
+        onChange?(false, nil)
     }
 }

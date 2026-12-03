@@ -46,6 +46,8 @@ final class VideoModel: NSObject {
         camera = DefaultCameraCaptureSource(logger: ConsoleLogger(name: "DemoCameraSource"))
         camera.setEventAnalyticsController(eventAnalyticsController: eventAnalyticsController)
         super.init()
+        // Keeps your video going in picture in picture where the device and app support it.
+        camera.isMultitaskingCameraAccessEnabled = true
         camera.addCaptureSourceObserver(observer: self)
         frameSizes.onChange = { [weak self] size in self?.cameraFrameSizeChanged(size) }
         camera.addVideoSink(sink: frameSizes)
@@ -60,6 +62,8 @@ final class VideoModel: NSObject {
     // MARK: Devices
 
     var cameras: [MediaDevice] { MediaDevice.listVideoDevices() }
+    /// The camera keeps running while the app is in picture in picture (iOS 16 and later, where supported).
+    var keepsRunningInPictureInPicture: Bool { camera.isMultitaskingCameraAccessSupported }
     var currentCamera: MediaDevice? { camera.device }
     var isFrontCamera: Bool { camera.device?.type == .videoFrontCamera }
 

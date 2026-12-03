@@ -965,15 +965,31 @@ final class MeetingViewController: UIViewController {
     // MARK: Picture in picture (iOS 15+, see `MeetingPictureInPicture`)
 
     private func setUpPictureInPicture() {
-        guard #available(iOS 15.0, *), let pip = MeetingPictureInPicture(sourceView: stage) else { return }
-        pip.onShowing = { [weak self] attendeeId in self?.model.pictureInPictureAttendee = attendeeId }
+        guard #available(iOS 15.0, *), let pip = MeetingPictureInPicture(sourceView: stage, ownAttendeeId: model.localAttendeeId) else {
+            return
+        }
+        pip.onChange = { [weak self] active, remoteAttendeeId in
+            self?.model.pictureInPictureAttendee = remoteAttendeeId
+            self?.model.pictureInPictureActive = active
+        }
+        model.pictureInPictureAvailable = true
         pictureInPicture = pip
         updatePictureInPicture()
     }
 
     private func updatePictureInPicture() {
         guard #available(iOS 15.0, *), let pip = pictureInPicture as? MeetingPictureInPicture else { return }
-        pip.follow(stage.pictureInPictureSource(preferring: pip.isActive ? pip.attendeeId : nil))
+        let remote = stage.pictureInPictureSource(preferring: pip.isActive ? pip.remoteAttendeeId : nil)
+        let mine = stage.pictureInPictureSelf().map {
+            PictureInPictureVideo(attendeeId: model.localAttendeeId, tee: $0,
+                                  mirrored: model.videoModel.isFrontCamera && config.bool(.mirrorSelfView))
+        }
+        // A remote video with your own as an inset, else your own video full size.
+        if let remote = remote {
+            pip.show(main: PictureInPictureVideo(attendeeId: remote.attendeeId, tee: remote.tee, mirrored: false), inset: mine)
+        } else {
+            pip.show(main: mine, inset: nil)
+        }
     }
 
     // MARK: Keyboard shortcuts (iPad)
