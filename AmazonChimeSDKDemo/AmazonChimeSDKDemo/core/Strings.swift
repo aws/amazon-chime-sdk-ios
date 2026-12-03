@@ -64,6 +64,7 @@ enum Str {
     static let joinWithCameraOn = "Join with camera on"
     static let joinWithCameraOff = "Join with camera off"
     static let microphoneBlockedLabel = "Microphone unavailable"
+    static let listenOnly = "Microphone access is off for this app, so you are in the meeting listen-only."
     static let cameraBlockedLabel = "Camera unavailable"
     static func backgroundToggle(_ effect: String) -> String { "Background effect: \(effect)" }
     static let microphone = "Microphone"

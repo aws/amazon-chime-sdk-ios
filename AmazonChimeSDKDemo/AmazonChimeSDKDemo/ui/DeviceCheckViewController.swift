@@ -515,7 +515,7 @@ final class DeviceCheckViewController: UIViewController {
 
         let test = SheetRow(action: SheetAction(micTester.isRunning ? Str.playing : Str.testMicrophone,
                                                 detail: Str.testMicrophoneDescription, icon: Icon.circleDot(),
-                                                enabled: !micTester.isRunning && !Permissions.micDenied,
+                                                enabled: !micTester.isRunning && Permissions.micStatus == .granted,
                                                 handler: {})) { [weak self] _ in
             guard let self = self else { return }
             self.levelMeter.stop()
@@ -536,7 +536,12 @@ final class DeviceCheckViewController: UIViewController {
                 }),
             .separator,
         ]
-        items.append(.custom(levelRow))
+        if Permissions.micStatus == .granted {
+            items.append(.custom(levelRow))
+        } else {
+            levelMeter.stop()
+            items.append(.note(Str.accessOff(Str.microphone)))
+        }
         items.append(.custom(test))
         SheetViewController.present(from: self, title: Str.microphone, items: items) { [weak self] in
             self?.levelMeter.stop()

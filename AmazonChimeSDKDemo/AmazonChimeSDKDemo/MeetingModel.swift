@@ -120,6 +120,8 @@ final class MeetingModel: NSObject {
 
     // Local state
     private(set) var isMuted = false
+    /// Joined without microphone permission: audio output only, always muted.
+    private(set) var listenOnly = false
     private(set) var isLocalVideoOn = false
     private(set) var cameraSendAvailable = true
     private(set) var isPlaybackMuted = false
@@ -271,7 +273,7 @@ final class MeetingModel: NSObject {
         configureAudioSession()
         do {
             addObservers()
-            try audioVideo.start(audioVideoConfiguration: audioVideoConfig)
+            try audioVideo.start(audioVideoConfiguration: startConfiguration())
         } catch {
             logger.error(msg: "Error starting the meeting: \(error.localizedDescription)")
             finish(.failedToJoin(error.localizedDescription))
@@ -280,10 +282,27 @@ final class MeetingModel: NSObject {
         afterStart(muted: muted, cameraOn: cameraOn)
     }
 
+    /// The SDK refuses to start with microphone input when record permission is missing, so without
+    /// it the meeting is joined listen-only (output only, no permission needed).
+    private func startConfiguration() -> AudioVideoConfiguration {
+        listenOnly = Permissions.micStatus != .granted
+        guard listenOnly else { return audioVideoConfig }
+        logger.info(msg: "[DEMO] No microphone permission: joining listen-only")
+        return AudioVideoConfiguration(audioMode: audioVideoConfig.audioMode, audioDeviceCapabilities: .outputOnly,
+                                       callKitEnabled: audioVideoConfig.callKitEnabled,
+                                       enableAudioRedundancy: audioVideoConfig.enableAudioRedundancy,
+                                       videoMaxResolution: audioVideoConfig.videoMaxResolution,
+                                       reconnectTimeoutMs: audioVideoConfig.reconnectTimeoutMs)
+    }
+
     private func afterStart(muted: Bool, cameraOn: Bool) {
         // Join muted: the SDK accepts a local mute as soon as start() has set the audio client up.
-        if muted || replicaDemoted {
+        if muted || replicaDemoted || listenOnly {
             setMuted(true)
+        }
+        if listenOnly && !isMuted {
+            isMuted = true
+            onEvent?(.mute)
         }
         audioVideo.startRemoteVideo()
         if cameraOn && !videoDisabled && !replicaDemoted {
@@ -357,6 +376,10 @@ final class MeetingModel: NSObject {
     // MARK: Mute
 
     func toggleMute() {
+        if listenOnly {
+            toast(Str.listenOnly, ms: 6000, actions: [ToastCenter.Action(title: Str.openSettings) { Permissions.openAppSettings() }])
+            return
+        }
         setMuted(!isMuted)
     }
 
@@ -369,6 +392,11 @@ final class MeetingModel: NSObject {
     }
 
     private func applyMute(_ muted: Bool) {
+        if listenOnly && !muted {
+            // No microphone: keep the system call UI muted too.
+            if let call = call { CallKitManager.shared().setMuted(for: call, isMuted: true) }
+            return
+        }
         let accepted = muted ? audioVideo.realtimeLocalMute() : audioVideo.realtimeLocalUnmute()
         logger.info(msg: "[DEMO] muted = \(muted), accepted = \(accepted)")
         if accepted {
@@ -834,7 +862,7 @@ final class MeetingModel: NSObject {
             let resumingFromHold = self.everStarted
             do {
                 if !resumingFromHold { self.addObservers() }
-                try self.audioVideo.start(audioVideoConfiguration: self.audioVideoConfig)
+                try self.audioVideo.start(audioVideoConfiguration: self.startConfiguration())
             } catch {
                 self.logger.error(msg: "Error starting the meeting: \(error.localizedDescription)")
                 self.finish(.failedToJoin(error.localizedDescription))

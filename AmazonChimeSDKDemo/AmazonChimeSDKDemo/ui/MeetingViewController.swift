@@ -513,6 +513,14 @@ final class MeetingViewController: UIViewController {
     }
 
     private func renderMic() {
+        if model.listenOnly {
+            // No microphone: a muted, marked button; a tap explains and offers Settings.
+            micButton.setState(on: false, enabled: true)
+            micButton.setIcon(Icon.micOff(22), label: Str.microphoneBlockedLabel)
+            micButton.showDot(true, color: Palette.warning)
+            return
+        }
+        micButton.showDot(false)
         let muted = model.isMuted
         micButton.setState(on: !muted, enabled: !model.replicaDemoted)
         micButton.micLevel?.setLevel(muted ? 0 : (model.roster[model.localAttendeeId]?.level ?? 0))
@@ -1092,8 +1100,9 @@ final class DockButton: UIControl {
         accessibilityValue = parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    func showDot(_ visible: Bool) {
+    func showDot(_ visible: Bool, color: UIColor = Palette.accent) {
         dot.isHidden = !visible
+        dot.backgroundColor = color
     }
 
     private func applyColors() {
