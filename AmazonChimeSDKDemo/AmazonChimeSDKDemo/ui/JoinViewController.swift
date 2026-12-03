@@ -23,8 +23,8 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
     private let status = PillLabel()
     private let regionField = UIStackView()
     private let regionButton = SelectButton(icon: Icon.globe(16))
-    private let continueButton = DemoButton(Str.continueButton, style: .primary)
-    private let settingsButton = DemoButton(nil, style: .plain, icon: Icon.settings(18))
+    private let continueButton = DemoButton(Str.continueButton, style: .primary, large: true)
+    private let settingsButton = DemoButton(nil, style: .ghost, icon: Icon.settings(18))
     private let progress = ProgressStrip()
     private var lookupSequence = 0
     private var lookupWork: DispatchWorkItem?
@@ -128,7 +128,11 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         settingsButton.accessibilityIdentifier = "buttonSettings"
         settingsButton.contentEdgeInsets = .zero
         settingsButton.imageEdgeInsets = .zero
-        settingsButton.setContentHuggingPriority(.required, for: .horizontal)
+        // The gear follows Continue: its own size never wins in either direction.
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            settingsButton.setContentHuggingPriority(UILayoutPriority(1), for: axis)
+            settingsButton.setContentCompressionResistancePriority(UILayoutPriority(1), for: axis)
+        }
         settingsButton.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
             MeetingModule.shared().presentSettings(from: self)
@@ -136,8 +140,10 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         let actions = UIStackView(arrangedSubviews: [continueButton, settingsButton])
         actions.spacing = Metrics.space2
         actions.alignment = .center
-        // A square as tall as Continue, the gear centred both ways.
+        // Continue is at least 44 pt (taller with Dynamic Type); the gear is a square of the same height
+        // with the same corner radius, its icon centred.
         NSLayoutConstraint.activate([
+            continueButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             settingsButton.heightAnchor.constraint(equalTo: continueButton.heightAnchor),
             settingsButton.widthAnchor.constraint(equalTo: settingsButton.heightAnchor),
         ])
