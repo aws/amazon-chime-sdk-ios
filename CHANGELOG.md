@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Added
+* Added `isMultitaskingCameraAccessEnabled` (off by default) and `isMultitaskingCameraAccessSupported` to `DefaultCameraCaptureSource`, so the camera can keep running while the app is in Picture in Picture or another multitasking mode on iOS 16 and later.
+
 ### Changed
 * [Demo] Rebuilt the Swift demo app with the browser demo's flow: a join screen that looks the meeting up as you type, a device check with camera preview, microphone test, test tone and connection check, and a meeting screen with Speaker, Gallery and Spotlight layouts, People and Chat panels, reactions, raised hands, live captions and a leave dialog. Chat and reactions interoperate with the browser demo.
 
