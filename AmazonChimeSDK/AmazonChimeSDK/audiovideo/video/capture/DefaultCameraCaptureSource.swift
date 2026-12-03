@@ -114,6 +114,25 @@ import UIKit
         }
     }
 
+    /// Keeps the camera running while the app is multitasking, for example in Picture in Picture or Split
+    /// View, where `isMultitaskingCameraAccessSupported` is true. Off by default. A running camera restarts
+    /// to apply a change.
+    public var isMultitaskingCameraAccessEnabled: Bool = false {
+        didSet {
+            if isMultitaskingCameraAccessEnabled != oldValue, captureDevice != nil, session.isRunning {
+                start() // Restart
+            }
+        }
+    }
+
+    /// Whether this device and app can keep the camera running while multitasking (iOS 16 and later).
+    public var isMultitaskingCameraAccessSupported: Bool {
+        if #available(iOS 16.0, *) {
+            return session.isMultitaskingCameraAccessSupported
+        }
+        return false
+    }
+
     /// Expose current capture device's torch availability
     public var torchAvailable: Bool {
         guard let captureDevice = captureDevice else {
@@ -150,6 +169,7 @@ import UIKit
         }
         session.addInput(deviceInput)
         updateDeviceCaptureFormat()
+        applyMultitaskingCameraAccess()
         output.setSampleBufferDelegate(self, queue: captureQueue)
 
         if session.canAddOutput(output) {
@@ -178,6 +198,14 @@ import UIKit
 
         ObserverUtils.forEach(observers: captureSourceObservers) { (observer: CaptureSourceObserver) in
             observer.captureDidStart()
+        }
+    }
+
+    /// Applied to every new session, since `start()` builds a new one each time.
+    private func applyMultitaskingCameraAccess() {
+        guard isMultitaskingCameraAccessEnabled else { return }
+        if #available(iOS 16.0, *), session.isMultitaskingCameraAccessSupported {
+            session.isMultitaskingCameraAccessEnabled = true
         }
     }
 
