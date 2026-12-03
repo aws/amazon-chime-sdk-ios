@@ -79,14 +79,12 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         scroll.addSubview(card)
         let width = card.widthAnchor.constraint(equalToConstant: 420)
         width.priority = .defaultHigh
-        let centerY = card.centerYAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerYAnchor, constant: -20)
-        centerY.priority = .defaultLow
         NSLayoutConstraint.activate([
             card.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
             card.leadingAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.leadingAnchor, constant: Metrics.space4),
             card.topAnchor.constraint(greaterThanOrEqualTo: scroll.contentLayoutGuide.topAnchor, constant: Metrics.space5),
             scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            width, centerY,
+            width,
         ])
 
         // Tapping the title dismisses the keyboard (the Device Farm driver relies on it).
@@ -148,13 +146,14 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
             settingsButton.widthAnchor.constraint(equalTo: settingsButton.heightAnchor),
         ])
 
+        // The region field (new meetings) sits under Continue and appears in place.
         let column = UIStackView(arrangedSubviews: [
             titleLabel,
             field(Str.meetingField, meetingField),
             status,
             field(Str.nameField, nameField),
-            regionField,
             actions,
+            regionField,
             progress,
         ])
         column.axis = .vertical
@@ -162,6 +161,17 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         column.setCustomSpacing(Metrics.space5, after: titleLabel)
         card.addSubview(column)
         column.pinEdges(to: card, insets: UIEdgeInsets(top: 32, left: 24, bottom: 28, right: 24))
+        // The card is centred on its part down to Continue, so the region field and the progress strip
+        // grow it downwards and Continue stays put.
+        let centred = UILayoutGuide()
+        card.addLayoutGuide(centred)
+        let centerY = centred.centerYAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerYAnchor, constant: -20)
+        centerY.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            centred.topAnchor.constraint(equalTo: card.topAnchor),
+            centred.bottomAnchor.constraint(equalTo: actions.bottomAnchor, constant: 28),
+            centerY,
+        ])
 
         let version = UILabel.make(Str.versionTag(Versioning.sdkVersion()), font: Fonts.help, color: Palette.textMuted,
                                    align: .center)
@@ -236,9 +246,9 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
             default:
                 self.status.isHidden = true
             }
-            self.regionField.isHidden = !newMeeting
-            self.regionField.alpha = newMeeting ? 1 : 0
         }
+        // No animation: it appears or disappears in place under Continue.
+        regionField.isHidden = !newMeeting
         continueButton.setTitle(newMeeting ? Str.startMeeting : Str.continueButton, for: .normal)
     }
 
