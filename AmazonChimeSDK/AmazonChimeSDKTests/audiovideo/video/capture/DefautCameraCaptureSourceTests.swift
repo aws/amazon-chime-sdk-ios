@@ -63,6 +63,27 @@ class DefaultCameraCaptureSourceTests: XCTestCase {
         AVCaptureSession.swizzleCanAddFalse()
     }
 
+    func testIsMultitaskingCameraAccessEnabled_DefaultsToFalse() {
+        XCTAssertFalse(defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled)
+    }
+
+    func testIsMultitaskingCameraAccessEnabled_WhenStopped_DoesNotStartCapture() {
+        defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled = true
+
+        XCTAssertTrue(defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled)
+        let expect = XCTestExpectation(description: "eventually")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            XCTAssertEqual(self.mockSourceObserver.captureDidStartCallCount, 0)
+            expect.fulfill()
+        }
+        wait(for: [expect], timeout: 2)
+    }
+
+    func testIsMultitaskingCameraAccessSupported_FalseBeforeiOS16() {
+        if #available(iOS 16.0, *) { return }
+        XCTAssertFalse(defaultCameraCaptureSource.isMultitaskingCameraAccessSupported)
+    }
+
     func testClosestFormat() {
         XCTAssertEqual(defaultCameraCaptureSource.closestFormat(
             formatA: VideoCaptureFormat(width: 1280, height: 720, maxFrameRate: 30),
