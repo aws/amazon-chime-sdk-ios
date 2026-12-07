@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+* Updated the media library to libwebrtc M157.
+* Video from a camera whose aspect ratio differs from the send resolution, such as a 4:3 camera, is now scaled to fit and sent at its own aspect ratio, as browsers do, instead of being cropped to the send resolution's aspect ratio.
+
 ### Removed
 * **Breaking** Removed support for iOS 12 and 13. Apps building with the Amazon Chime SDK must target iOS 14 or above. iOS 14 is the minimum version supported and tested with the new WebRTC version the media library is built on.
 
