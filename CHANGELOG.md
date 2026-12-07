@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Fixed
+* Fixed a crash when an in-app screen share (`InAppScreenCaptureSource`) is started again in the same meeting. A stopped content share no longer feeds frames to its video client, `InAppScreenCaptureSource.stop()` stops resending the last frame, and a restart waits for the running capture to stop.
+
 ### Removed
 * **Breaking** Removed support for iOS 12 and 13. Apps building with the Amazon Chime SDK must target iOS 14 or above. iOS 14 is the minimum version supported and tested with the new WebRTC version the media library is built on.
 

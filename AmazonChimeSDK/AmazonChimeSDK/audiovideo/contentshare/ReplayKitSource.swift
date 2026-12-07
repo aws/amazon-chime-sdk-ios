@@ -23,17 +23,22 @@ import ReplayKit
     private let logger: Logger
     private let sinks = ConcurrentMutableSet()
 
-    private lazy var videoFrameResender = VideoFrameResender(minFrameRate: 5, logger: self.logger) { [weak self] (frame) -> Void in
-        guard let `self` = self else { return }
-        self.sendVideoFrame(frame: frame)
-    }
+    // Created with the first frame after start or `stop()`, so a stopped source resends nothing and a
+    // restarted one does not resend the previous capture's last frame.
+    private let resenderLock = NSLock()
+    private var videoFrameResender: VideoFrameResender?
+    private var resenderGeneration = 0
 
     public init(logger: Logger) {
         self.logger = logger
     }
 
     public func stop() {
-        videoFrameResender.stop()
+        resenderLock.lock()
+        videoFrameResender?.stop()
+        videoFrameResender = nil
+        resenderGeneration += 1
+        resenderLock.unlock()
     }
 
     public func addVideoSink(sink: VideoSink) {
@@ -73,6 +78,25 @@ import ReplayKit
             guard let sink = item as? VideoSink else { return }
             sink.onVideoFrameReceived(frame: frame)
         }
-        videoFrameResender.frameDidSend(videoFrame: frame)
+        currentResender()?.frameDidSend(videoFrame: frame)
+    }
+
+    private func currentResender() -> VideoFrameResender? {
+        resenderLock.lock()
+        defer { resenderLock.unlock() }
+        if videoFrameResender == nil {
+            let generation = resenderGeneration
+            videoFrameResender = VideoFrameResender(minFrameRate: 5, logger: logger) { [weak self] frame in
+                guard let `self` = self else { return }
+                // A resend that was already on its way when the source stopped is dropped.
+                self.resenderLock.lock()
+                let current = generation == self.resenderGeneration
+                self.resenderLock.unlock()
+                if current {
+                    self.sendVideoFrame(frame: frame)
+                }
+            }
+        }
+        return videoFrameResender
     }
 }

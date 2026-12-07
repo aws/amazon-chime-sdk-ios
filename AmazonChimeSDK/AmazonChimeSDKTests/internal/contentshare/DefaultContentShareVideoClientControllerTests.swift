@@ -124,6 +124,43 @@ class DefaultContentShareVideoClientControllerTests: CommonTestCase {
         verify(eventAnalyticsControllerMock.publishEventCalls) { $0.name == .contentShareStopped }
     }
 
+    func testStopVideoShareAfterStart_DetachesTheSource() {
+        videoClientMock.startHandler = {
+            self.defaultContentShareVideoClientController.videoClientDidConnect(nil, controlStatus: 1)
+        }
+        videoClientMock.stopHandler = {
+            self.defaultContentShareVideoClientController.videoClientDidStop(nil)
+        }
+
+        defaultContentShareVideoClientController.startVideoShare(source: videoSourceMock)
+        defaultContentShareVideoClientController.stopVideoShare()
+
+        XCTAssertEqual(videoSourceMock.addVideoSinkCalls.count, 1)
+        guard let adapter = videoSourceMock.addVideoSinkCalls.first else { return XCTFail("no sink added") }
+        XCTAssertTrue(videoSourceMock.removeVideoSinkCalls.contains { $0 === adapter })
+    }
+
+    func testStartVideoShareAfterStop_UsesANewAdapter() {
+        videoClientMock.startHandler = {
+            self.defaultContentShareVideoClientController.videoClientDidConnect(nil, controlStatus: 1)
+        }
+        videoClientMock.stopHandler = {
+            self.defaultContentShareVideoClientController.videoClientDidStop(nil)
+        }
+
+        defaultContentShareVideoClientController.startVideoShare(source: videoSourceMock)
+        defaultContentShareVideoClientController.stopVideoShare()
+        defaultContentShareVideoClientController.startVideoShare(source: videoSourceMock)
+
+        XCTAssertEqual(videoClientMock.setExternalVideoSourceCalls.count, 2)
+        guard let first = videoClientMock.setExternalVideoSourceCalls.first ?? nil,
+              let second = videoClientMock.setExternalVideoSourceCalls.last ?? nil else {
+            return XCTFail("no external video source set")
+        }
+        XCTAssertFalse(first === second)
+        XCTAssertEqual(videoSourceMock.addVideoSinkCalls.count, 2)
+    }
+
     func testStopVideoShareBeforeStart() {
         defaultContentShareVideoClientController.stopVideoShare()
 

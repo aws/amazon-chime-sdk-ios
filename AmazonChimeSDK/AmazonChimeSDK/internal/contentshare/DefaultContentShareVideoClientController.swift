@@ -15,7 +15,11 @@ import Foundation
     private let clientMetricsCollector: ClientMetricsCollector
     private let videoClient: VideoClientProtocol
     private let contentShareObservers = ConcurrentMutableSet()
-    private let videoSourceAdapter = VideoSourceAdapter()
+    // Each share gets its own adapter: when a share stops, its adapter is taken off the source so no frame
+    // reaches a sink that the stopped video client registered on it.
+    private var videoSourceAdapter = VideoSourceAdapter()
+    // The previous share's adapter, kept alive while the video client may still refer to it.
+    private var retiredVideoSourceAdapter: VideoSourceAdapter?
     private let eventAnalyticsController: EventAnalyticsController
     private let videoClientLock = NSLock()
     private var isSharing = false
@@ -60,6 +64,7 @@ import Foundation
         defer { videoClientLock.unlock() }
 
         if !isSharing {
+            replaceVideoSourceAdapter()
             startVideoClient()
         }
         videoSourceAdapter.source = source
@@ -88,7 +93,15 @@ import Foundation
             return
         }
         videoClient.setSending(false)
+        // Stop feeding the stopping video client right away.
+        videoSourceAdapter.source = nil
         stopVideoClient()
+    }
+
+    private func replaceVideoSourceAdapter() {
+        videoSourceAdapter.source = nil
+        retiredVideoSourceAdapter = videoSourceAdapter
+        videoSourceAdapter = VideoSourceAdapter()
     }
 
     private func startVideoClient() {

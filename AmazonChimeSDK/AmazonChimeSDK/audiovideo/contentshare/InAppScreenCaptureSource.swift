@@ -35,8 +35,14 @@ import ReplayKit
 
     public func start() {
         if screenRecorder.isRecording {
-            stop()
+            // Start again only once the running capture has stopped.
+            stop { [weak self] in self?.startCapture() }
+            return
         }
+        startCapture()
+    }
+
+    private func startCapture() {
         screenRecorder.startCapture(handler: { [weak self] sampleBuffer, sampleBufferType, error in
             guard let `self` = self else { return }
             if error != nil {
@@ -61,12 +67,20 @@ import ReplayKit
     }
 
     public func stop() {
+        stop(then: nil)
+    }
+
+    private func stop(then next: (() -> Void)?) {
         if !screenRecorder.isRecording {
             logger.info(msg: "RPScreenRecorder not recording, so skipping stop")
+            replayKitSource.stop()
+            next?()
             return
         }
         screenRecorder.stopCapture { [weak self] error in
             guard let strongSelf = self else { return }
+            // No more resends of the last captured frame.
+            strongSelf.replayKitSource.stop()
             if let error = error {
                 strongSelf.logger.error(msg: "RPScreenRecorder stop failed: \(error.localizedDescription)")
                 ObserverUtils.forEach(observers: strongSelf.observers) { (observer: CaptureSourceObserver) in
@@ -78,6 +92,7 @@ import ReplayKit
                     observer.captureDidStop()
                 }
             }
+            next?()
         }
     }
 
