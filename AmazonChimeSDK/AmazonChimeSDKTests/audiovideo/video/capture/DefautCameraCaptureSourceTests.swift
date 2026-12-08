@@ -63,6 +63,102 @@ class DefaultCameraCaptureSourceTests: XCTestCase {
         AVCaptureSession.swizzleCanAddFalse()
     }
 
+    func testIsMultitaskingCameraAccessEnabled_DefaultsToFalse() {
+        XCTAssertFalse(defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled)
+    }
+
+    func testIsMultitaskingCameraAccessEnabled_WhenStopped_DoesNotStartCapture() {
+        defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled = true
+
+        XCTAssertTrue(defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled)
+        let expect = XCTestExpectation(description: "eventually")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            // Any start(), successful or not, would report here.
+            XCTAssertEqual(self.mockSourceObserver.captureDidStartCallCount, 0)
+            XCTAssertTrue(self.mockSourceObserver.captureDidFailCalls.isEmpty)
+            expect.fulfill()
+        }
+        wait(for: [expect], timeout: 2)
+    }
+
+    func testIsMultitaskingCameraAccessEnabled_WhenRunning_RestartsOnEachChange() {
+        // Each start() then ends in one captureDidFail(.configurationFailure) before the session would
+        // run, so the restarts can be counted in the simulator, which has no camera.
+        AVCaptureSession.swizzleIsRunningTrue()
+        AVCaptureSession.swizzleCanAddFalse()
+        defer {
+            AVCaptureSession.swizzleCanAddFalse()
+            AVCaptureSession.swizzleIsRunningTrue()
+        }
+
+        defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled = true
+        defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled = true
+        defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled = false
+
+        let expect = XCTestExpectation(description: "eventually")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            // Two changes, two restarts; setting the same value again does not restart.
+            XCTAssertEqual(self.mockSourceObserver.captureDidFailCalls.count, 2)
+            expect.fulfill()
+        }
+        wait(for: [expect], timeout: 2)
+    }
+
+    func testIsMultitaskingCameraAccessEnabled_SetOffTheMainThreadWhileRunning_Restarts() {
+        AVCaptureSession.swizzleIsRunningTrue()
+        AVCaptureSession.swizzleCanAddFalse()
+        defer {
+            AVCaptureSession.swizzleCanAddFalse()
+            AVCaptureSession.swizzleIsRunningTrue()
+        }
+
+        // The setter must not hold the camera lock while it restarts the camera, or it never returns.
+        let returned = expectation(description: "setter returned")
+        DispatchQueue.global().async {
+            self.defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled = true
+            returned.fulfill()
+        }
+        wait(for: [returned], timeout: 2)
+
+        let restarted = XCTestExpectation(description: "eventually")
+        DispatchQueue.main.async {
+            XCTAssertEqual(self.mockSourceObserver.captureDidFailCalls.count, 1)
+            restarted.fulfill()
+        }
+        wait(for: [restarted], timeout: 2)
+    }
+
+    func testStart_WithMultitaskingCameraAccessEnabled_EnablesItOnTheSession() {
+        guard #available(iOS 16.0, *) else { return }
+        AVCaptureSession.swizzleMultitaskingCameraAccess()
+        AVCaptureSession.swizzleCanAddFalse()
+        defer {
+            AVCaptureSession.swizzleCanAddFalse()
+            AVCaptureSession.swizzleMultitaskingCameraAccess()
+        }
+        AVCaptureSession.multitaskingCameraAccessSetCalls = []
+
+        defaultCameraCaptureSource.isMultitaskingCameraAccessEnabled = true
+        defaultCameraCaptureSource.start()
+
+        XCTAssertEqual(AVCaptureSession.multitaskingCameraAccessSetCalls, [true])
+    }
+
+    func testStart_WithMultitaskingCameraAccessDisabled_LeavesTheSessionDefault() {
+        guard #available(iOS 16.0, *) else { return }
+        AVCaptureSession.swizzleMultitaskingCameraAccess()
+        AVCaptureSession.swizzleCanAddFalse()
+        defer {
+            AVCaptureSession.swizzleCanAddFalse()
+            AVCaptureSession.swizzleMultitaskingCameraAccess()
+        }
+        AVCaptureSession.multitaskingCameraAccessSetCalls = []
+
+        defaultCameraCaptureSource.start()
+
+        XCTAssertEqual(AVCaptureSession.multitaskingCameraAccessSetCalls, [])
+    }
+
     func testClosestFormat() {
         XCTAssertEqual(defaultCameraCaptureSource.closestFormat(
             formatA: VideoCaptureFormat(width: 1280, height: 720, maxFrameRate: 30),
@@ -165,8 +261,46 @@ extension AVCaptureSession {
         }
     }
 
+    class func swizzleIsRunningTrue() {
+        [(#selector(getter: AVCaptureSession.isRunning),
+          #selector(getter: AVCaptureSession.mockIsRunningTrue))].forEach {
+            let original = class_getInstanceMethod(self, $0)
+            let mock = class_getInstanceMethod(self, $1)
+            method_exchangeImplementations(original!, mock!)
+        }
+    }
+
     @objc convenience init(mock: String) {
         fatalError("should never be called because this is fake method replaced by original init")
+    }
+
+    @objc var mockIsRunningTrue: Bool {
+        return true
+    }
+
+    /// The values `start()` set on a session's `isMultitaskingCameraAccessEnabled` while swizzled.
+    static var multitaskingCameraAccessSetCalls: [Bool] = []
+
+    /// Reports multitasking camera access as supported and records what is set. Do not read
+    /// `DefaultCameraCaptureSource.isMultitaskingCameraAccessSupported` while swizzled: it is computed once.
+    @available(iOS 16.0, *)
+    class func swizzleMultitaskingCameraAccess() {
+        [(#selector(getter: AVCaptureSession.isMultitaskingCameraAccessSupported),
+          #selector(getter: AVCaptureSession.mockIsMultitaskingCameraAccessSupported)),
+         (#selector(setter: AVCaptureSession.isMultitaskingCameraAccessEnabled),
+          #selector(AVCaptureSession.mockSetMultitaskingCameraAccessEnabled(_:)))].forEach {
+            let original = class_getInstanceMethod(self, $0)
+            let mock = class_getInstanceMethod(self, $1)
+            method_exchangeImplementations(original!, mock!)
+        }
+    }
+
+    @objc var mockIsMultitaskingCameraAccessSupported: Bool {
+        return true
+    }
+
+    @objc func mockSetMultitaskingCameraAccessEnabled(_ enabled: Bool) {
+        AVCaptureSession.multitaskingCameraAccessSetCalls.append(enabled)
     }
 
     @objc func mockCanAddOutputFalse(_ output: AVCaptureOutput) -> Bool {

@@ -114,6 +114,40 @@ import UIKit
         }
     }
 
+    /// Keeps the camera running while the app is multitasking, for example in Picture in Picture or Split
+    /// View, where `isMultitaskingCameraAccessSupported` is true. Off by default. Use it with your own
+    /// `DefaultCameraCaptureSource` passed to `startLocalVideo(source:)`.
+    ///
+    /// Set it on the thread or queue that starts and stops the camera: a running camera restarts on the
+    /// calling thread to apply a change, which blocks that thread while the session starts.
+    public var isMultitaskingCameraAccessEnabled: Bool = false {
+        didSet {
+            guard isMultitaskingCameraAccessEnabled != oldValue else { return }
+            cameraLock.lock()
+            let running = captureDevice != nil && session.isRunning
+            cameraLock.unlock()
+            // `start()` takes the lock itself.
+            if running {
+                start() // Restart
+            }
+        }
+    }
+
+    /// Whether this device and app can keep the camera running while multitasking (iOS 16 and later).
+    /// Safe to read from any thread.
+    public var isMultitaskingCameraAccessSupported: Bool {
+        return Self.multitaskingCameraAccessSupported
+    }
+
+    // Depends on the device and the app, not on a session's inputs, so it is read once from a session of
+    // its own rather than from `session`, which `start()` replaces on the thread that calls it.
+    private static let multitaskingCameraAccessSupported: Bool = {
+        if #available(iOS 16.0, *) {
+            return AVCaptureSession().isMultitaskingCameraAccessSupported
+        }
+        return false
+    }()
+
     /// Expose current capture device's torch availability
     public var torchAvailable: Bool {
         guard let captureDevice = captureDevice else {
@@ -140,6 +174,7 @@ import UIKit
             return
         }
         session.beginConfiguration()
+        applyMultitaskingCameraAccess()
 
         guard let deviceInput = try? AVCaptureDeviceInput(device: captureDevice),
             session.canAddInput(deviceInput) else {
@@ -178,6 +213,15 @@ import UIKit
 
         ObserverUtils.forEach(observers: captureSourceObservers) { (observer: CaptureSourceObserver) in
             observer.captureDidStart()
+        }
+    }
+
+    /// Applied to every new session, since `start()` builds a new one each time. Asks the session it
+    /// configures, as AVFoundation documents both properties per session.
+    private func applyMultitaskingCameraAccess() {
+        guard isMultitaskingCameraAccessEnabled else { return }
+        if #available(iOS 16.0, *), session.isMultitaskingCameraAccessSupported {
+            session.isMultitaskingCameraAccessEnabled = true
         }
     }
 
