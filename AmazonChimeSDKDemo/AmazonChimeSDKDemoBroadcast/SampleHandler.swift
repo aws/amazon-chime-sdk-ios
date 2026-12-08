@@ -15,14 +15,12 @@ let userDefaultsKeyMeetingId = "demoMeetingId"
 let userDefaultsKeyExternalMeetingId = "demoExternalMeetingId"
 let userDefaultsKeyCredentials = "demoMeetingCredentials"
 let userDefaultsKeyUrls = "demoMeetingUrls"
-let userDefaultsKeyBroadcastMetrics = "demoMeetingBroadcastMetrics"
 
 class SampleHandler: RPBroadcastSampleHandler {
     let logger = ConsoleLogger(name: "SampleHandler")
     let appGroupUserDefaults = UserDefaults(suiteName: appGroupId)
     var currentMeetingSession: MeetingSession?
     var userDefaultsObserver: NSKeyValueObservation?
-    var cachedBroadcastMetrics: [String: Double] = [:]
 
     lazy var replayKitSource: ReplayKitSource = { return ReplayKitSource(logger: logger) }()
 
@@ -40,7 +38,6 @@ class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         currentMeetingSession = DefaultMeetingSession(configuration: config, logger: logger)
-        currentMeetingSession?.audioVideo.addMetricsObserver(observer: self)
         currentMeetingSession?.audioVideo.startContentShare(source: contentShareSource)
 
         // If the meetingId is changed from the demo app, we need to observe the meetingId and stop broadcast
@@ -63,8 +60,6 @@ class SampleHandler: RPBroadcastSampleHandler {
         // User has requested to finish the broadcast.
         replayKitSource.stop()
         currentMeetingSession?.audioVideo.stopContentShare()
-        currentMeetingSession?.audioVideo.removeMetricsObserver(observer: self)
-        appGroupUserDefaults?.removeObject(forKey: userDefaultsKeyBroadcastMetrics)
         userDefaultsObserver?.invalidate()
     }
 
@@ -93,23 +88,6 @@ class SampleHandler: RPBroadcastSampleHandler {
                                                urlRewriter: URLRewriterUtils.defaultUrlRewriter)
         }
         return nil
-    }
-}
-
-// Since Broadcast Extension runs independently from Demo app, Metrics from Broadcasting does not
-// automatically flow into the app. So we are saving these metrics from Broadcast Extension into
-// shared App Groups User Defaults, observe and retrieve them in MetricsModel to display in demo app.
-extension SampleHandler: MetricsObserver {
-    func metricsDidReceive(metrics: [AnyHashable: Any]) {
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendBitrate.description]
-            = metrics[ObservableMetric.contentShareVideoSendBitrate] as? Double
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendPacketLossPercent.description]
-            = metrics[ObservableMetric.contentShareVideoSendPacketLossPercent] as? Double
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendFps.description]
-            = metrics[ObservableMetric.contentShareVideoSendFps] as? Double
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendRttMs.description]
-            = metrics[ObservableMetric.contentShareVideoSendRttMs] as? Double
-        appGroupUserDefaults?.setValue(cachedBroadcastMetrics, forKey: userDefaultsKeyBroadcastMetrics)
     }
 }
 

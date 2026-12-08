@@ -17,7 +17,6 @@ class BroadcastScreenCaptureModel {
     let userDefaultsKeyCredentials = "demoMeetingCredentials"
     let userDefaultsKeyUrls = "demoMeetingUrls"
     let logger = ConsoleLogger(name: "BroadcastScreenCaptureModel")
-    var observer: NSKeyValueObservation?
 
     var isBlocked = true {
         willSet(newValue) {

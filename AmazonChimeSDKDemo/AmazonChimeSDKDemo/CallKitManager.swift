@@ -45,11 +45,13 @@ class CallKitManager: NSObject {
     func startOutgoingCall(with call: Call) {
         let handle = CXHandle(type: .generic, value: call.handle)
         let startCallAction = CXStartCallAction(call: call.uuid, handle: handle)
+        startCallAction.isVideo = call.hasVideo
         let transaction = CXTransaction(action: startCallAction)
 
         callController.request(transaction) { error in
             if let error = error {
                 self.logger.error(msg: "Error requesting CXStartCallAction transaction: \(error)")
+                DispatchQueue.main.async { call.isRefusedHandler?(error) }
             } else {
                 self.logger.info(msg: "Requested CXStartCallAction transaction successfully")
             }
@@ -65,11 +67,15 @@ class CallKitManager: NSObject {
         update.supportsHolding = true
         update.supportsGrouping = false
         update.supportsUngrouping = false
-        update.hasVideo = false
+        update.hasVideo = call.hasVideo
 
         provider.reportNewIncomingCall(with: call.uuid, update: update, completion: { error in
             if let error = error {
                 self.logger.error(msg: "Error reporting new incoming call: \(error.localizedDescription)")
+                DispatchQueue.main.async {
+                    call.isUnansweredCallTimerActive = false
+                    call.isRefusedHandler?(error)
+                }
             } else {
                 self.logger.info(msg: "Report new incoming call successfully")
             }
