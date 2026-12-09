@@ -7,6 +7,7 @@
 //
 
 import AmazonChimeSDK
+import PhotosUI
 import UIKit
 
 /// Settings as a full-screen sheet: tabs General / Audio / Video / Captions (+ developer:
@@ -33,6 +34,8 @@ final class SettingsViewController: UIViewController {
     private let micProblem = ProblemLine()
     private var levelRunning = false
     private var previewAttached = false
+    private let backgroundImages = MeetingModule.shared().backgroundImages
+    private var thumbnails: [String: UIImage] = [:]
 
     init(config: DemoConfig, meeting: MeetingModel?, devices: MeetingModel?, initialTab: OptionGroup) {
         self.config = config
@@ -408,15 +411,24 @@ final class SettingsViewController: UIViewController {
     static let backgroundColors: [(String, String)] = Array(zip(Str.colorNames,
         ["#1d4ed8", "#0f766e", "#15803d", "#7e22ce", "#be123c", "#334155", "#e7e5e4"]))
 
-    /// Background thumbnails: Images (the Beach sample) and Colors (seven swatches). Picking one sets
-    /// the effect; the pressed tile reflects the current effect and choice.
+    /// Background thumbnails: Images (the Beach sample, your uploads, Upload image) and Colors (seven
+    /// swatches). Picking one sets the effect; the pressed tile reflects the current effect and choice.
     private func backgroundGalleryRows() -> [UIView] {
         let effect = config.string(.backgroundEffect)
         let color = config.string(.backgroundColor).lowercased()
+        let selectedImage = config.string(.backgroundImage)
         let beach = galleryTile(label: Str.beach, image: UIImage(named: "beach"), color: nil,
-                                selected: effect == "image", identifier: "settingsBackground-beach") { [weak self] in
-            self?.config.set(.backgroundEffect, text: "image")
-            self?.focusAfterRender("settingsBackground-beach")
+                                selected: effect == "image" && selectedImage.isEmpty,
+                                identifier: "settingsBackground-beach") { [weak self] in
+            self?.selectBackgroundImage("", identifier: "settingsBackground-beach")
+        }
+        let uploads = backgroundImages.names.enumerated().map { index, name in
+            uploadedTile(name, position: index + 1, selected: effect == "image" && selectedImage == name)
+        }
+        let plus = Icon.imagePlus(20)?.withTintColor(Palette.tileFg, renderingMode: .alwaysOriginal)
+        let upload = galleryTile(label: Str.uploadImage, image: plus, color: nil, selected: false,
+                                 identifier: "settingsBackground-upload") { [weak self] in
+            self?.pickBackgroundImage()
         }
         var swatches: [UIView] = []
         for (name, hex) in SettingsViewController.backgroundColors {
@@ -428,7 +440,78 @@ final class SettingsViewController: UIViewController {
                 self?.focusAfterRender(identifier)
             })
         }
-        return [gallery(Str.imagesSection, [beach]), gallery(Str.colorsSection, swatches)]
+        return [gallery(Str.imagesSection, [beach] + uploads + [upload]), gallery(Str.colorsSection, swatches)]
+    }
+
+    private func uploadedTile(_ name: String, position: Int, selected: Bool) -> UIView {
+        let identifier = "settingsBackground-yourImage-\(position)"
+        let tile = galleryTile(label: Str.yourImage(position), image: thumbnail(name), color: nil, selected: selected,
+                               identifier: identifier) { [weak self] in
+            self?.selectBackgroundImage(name, identifier: identifier)
+        }
+        let delete = UIButton(type: .custom)
+        delete.setImage(Icon.close(10)?.withTintColor(Palette.onMedia, renderingMode: .alwaysOriginal), for: .normal)
+        delete.backgroundColor = Palette.mediaScrimStrong
+        delete.layer.cornerRadius = 11
+        delete.accessibilityLabel = Str.deleteYourImage(position)
+        delete.accessibilityIdentifier = "settingsBackground-deleteYourImage-\(position)"
+        delete.addAction(UIAction { [weak self] _ in
+            self?.deleteBackgroundImage(name, position: position)
+        }, for: .touchUpInside)
+        let container = UIView()
+        container.addSubview(tile)
+        tile.pinEdges(to: container)
+        container.addSubview(delete)
+        delete.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            delete.widthAnchor.constraint(equalToConstant: 22),
+            delete.heightAnchor.constraint(equalToConstant: 22),
+            delete.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
+            delete.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -2),
+        ])
+        return container
+    }
+
+    private func thumbnail(_ name: String) -> UIImage? {
+        if let cached = thumbnails[name] { return cached }
+        guard let data = backgroundImages.data(name), let image = UIImage(data: data),
+              image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = max(56 / image.size.width, 44 / image.size.height)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let thumbnail = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        thumbnails[name] = thumbnail
+        return thumbnail
+    }
+
+    /// `name` is an upload, "" the beach sample.
+    private func selectBackgroundImage(_ name: String, identifier: String) {
+        config.set(.backgroundImage, text: name)
+        config.set(.backgroundEffect, text: "image")
+        focusAfterRender(identifier)
+    }
+
+    /// Deleting the image in use falls back to the beach sample.
+    private func deleteBackgroundImage(_ name: String, position: Int) {
+        backgroundImages.delete(name)
+        thumbnails.removeValue(forKey: name)
+        let current = config.string(.backgroundImage)
+        let selection = backgroundImages.selection(current)
+        if selection == current {
+            render()
+        } else {
+            config.set(.backgroundImage, text: selection)
+        }
+        let remaining = backgroundImages.names.count
+        focusAfterRender(remaining >= position ? "settingsBackground-yourImage-\(position)" : "settingsBackground-upload")
+    }
+
+    private func pickBackgroundImage() {
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        present(picker, animated: true)
     }
 
     private func gallery(_ title: String, _ tiles: [UIView]) -> UIView {
@@ -669,5 +752,49 @@ final class SettingsViewController: UIViewController {
     private func done() {
         view.endEditing(true)
         dismiss(animated: true)
+    }
+}
+
+extension SettingsViewController: PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider else { return }
+        guard provider.canLoadObject(ofClass: UIImage.self) else {
+            ToastCenter.shared.show(Str.imageUnreadable, durationMs: 6000)
+            return
+        }
+        let config = self.config
+        let store = backgroundImages
+        let focus = { [weak self] (identifier: String) in self?.focusAfterRender(identifier) }
+        provider.loadObject(ofClass: UIImage.self) { object, _ in
+            let jpeg = (object as? UIImage)?.backgroundUploadJPEG()
+            DispatchQueue.main.async {
+                guard let jpeg = jpeg else {
+                    ToastCenter.shared.show(Str.imageUnreadable, durationMs: 6000)
+                    return
+                }
+                let (name, saved) = store.add(jpeg)
+                if !saved {
+                    ToastCenter.shared.show(Str.imageNotSaved, durationMs: 6000)
+                }
+                config.set(.backgroundImage, text: name)
+                config.set(.backgroundEffect, text: "image")
+                focus("settingsBackground-yourImage-\(store.names.count)")
+            }
+        }
+    }
+}
+
+private extension UIImage {
+    /// Upright, at most 1280 px on the longest side, as JPEG.
+    func backgroundUploadJPEG() -> Data? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let pixels = BackgroundImageStore.scaledSize(CGSize(width: size.width * scale, height: size.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: pixels, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: pixels))
+        }.jpegData(compressionQuality: 0.85)
     }
 }

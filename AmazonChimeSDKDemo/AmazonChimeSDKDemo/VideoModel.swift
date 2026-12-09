@@ -38,6 +38,7 @@ final class VideoModel: NSObject {
     private var cameraFrameSize: CGSize?
     private var replacementSize = CGSize.zero
     private var replacementColor = ""
+    private var uploadedImage: UIImage?
     private var activeProcessor: VideoSource?
     private weak var previewView: DefaultVideoRenderView?
     private weak var sendingFacade: AudioVideoFacade?
@@ -174,10 +175,11 @@ final class VideoModel: NSObject {
     /// The source the preview and the SDK read: the processor when an effect is on, else the camera.
     var outputSource: VideoSource { activeProcessor ?? camera }
 
-    /// Applies `backgroundEffect` none / blur / color / image. Returns false when the effect cannot run
-    /// (no ML framework); the caller resets the option and shows `Str.backgroundUnavailable`.
+    /// Applies `backgroundEffect` none / blur / color / image (`upload`: your image, nil for the beach sample).
+    /// Returns false when the effect cannot run (no ML framework); the caller resets the option and shows
+    /// `Str.backgroundUnavailable`.
     @discardableResult
-    func applyBackground(effect newEffect: String, blurStrength: String, colorHex: String) -> Bool {
+    func applyBackground(effect newEffect: String, blurStrength: String, colorHex: String, upload: UIImage?) -> Bool {
         if newEffect != "none" && !VideoModel.backgroundEffectsAvailable {
             setProcessor(nil)
             effect = "none"
@@ -190,6 +192,7 @@ final class VideoModel: NSObject {
             setProcessor(blurProcessor)
         case "color", "image":
             replacementColor = colorHex
+            uploadedImage = upload
             let image = replacementImage(size: cameraFrameSize ?? frameSize())
             if let processor = replacementProcessor {
                 processor.setBackgroundImage(newBackgroundReplacementImage: image)
@@ -248,7 +251,7 @@ final class VideoModel: NSObject {
 
     private func replacementImage(size: CGSize) -> UIImage {
         replacementSize = size
-        return effect == "image" ? beachImage(size) : colorImage(replacementColor, size)
+        return effect == "image" ? pictureImage(size) : colorImage(replacementColor, size)
     }
 
     /// Before the first frame: the capture format, upright for the current interface orientation.
@@ -275,14 +278,14 @@ final class VideoModel: NSObject {
         }
     }
 
-    /// The beach sample (`Assets.xcassets/beach`), cover-cropped to the frame.
-    private func beachImage(_ size: CGSize) -> UIImage {
-        guard let beach = UIImage(named: "beach") else { return colorImage("#1d4ed8", size) }
-        let scale = max(size.width / beach.size.width, size.height / beach.size.height)
-        let drawn = CGSize(width: beach.size.width * scale, height: beach.size.height * scale)
+    /// The uploaded image, else the beach sample (`Assets.xcassets/beach`), cover-cropped to the frame.
+    private func pictureImage(_ size: CGSize) -> UIImage {
+        guard let picture = uploadedImage ?? UIImage(named: "beach") else { return colorImage("#1d4ed8", size) }
+        let scale = max(size.width / picture.size.width, size.height / picture.size.height)
+        let drawn = CGSize(width: picture.size.width * scale, height: picture.size.height * scale)
         let origin = CGPoint(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2)
         return renderer(size).image { _ in
-            beach.draw(in: CGRect(origin: origin, size: drawn))
+            picture.draw(in: CGRect(origin: origin, size: drawn))
         }
     }
 

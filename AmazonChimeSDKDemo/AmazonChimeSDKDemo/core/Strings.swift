@@ -341,6 +341,11 @@ enum Str {
     static let colorsSection = "Colors"
     static let contentShareSection = "Content share"
     static let beach = "Beach"
+    static func yourImage(_ position: Int) -> String { "Your image \(position)" }
+    static func deleteYourImage(_ position: Int) -> String { "Delete your image \(position)" }
+    static let uploadImage = "Upload image"
+    static let imageUnreadable = "That file could not be read as an image."
+    static let imageNotSaved = "This image could not be saved, so it is used until you leave."
     static let effectNone = "None"
     static let effectBlur = "Blur"
     static let effectColor = "Color"

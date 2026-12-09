@@ -147,6 +147,9 @@
 		93B204EDDFD6A9852B62AEA2 /* ConnectionCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7133AE59272218060F55822B /* ConnectionCheck.swift */; };
 		F5EE64787F6E545909583C45 /* ConnectionCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7133AE59272218060F55822B /* ConnectionCheck.swift */; };
 		9098BE75D28A799D4D2E091B /* ConnectionCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7133AE59272218060F55822B /* ConnectionCheck.swift */; };
+		4EB2FA5E585D8D0F12510360 /* BackgroundImageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C258DDD400ACC33A7EC6C6 /* BackgroundImageStore.swift */; };
+		29BC2C83BD8C2BADC887B12B /* BackgroundImageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C258DDD400ACC33A7EC6C6 /* BackgroundImageStore.swift */; };
+		4BEB6499D81281A1C924B8C7 /* BackgroundImageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C258DDD400ACC33A7EC6C6 /* BackgroundImageStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -328,6 +331,7 @@
 		54287DD62F88A231688B01AF /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
 		708AD7384F8DE95BB428F5DE /* ConnectionCheckProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionCheckProtocol.swift; sourceTree = "<group>"; };
 		7133AE59272218060F55822B /* ConnectionCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionCheck.swift; sourceTree = "<group>"; };
+		54C258DDD400ACC33A7EC6C6 /* BackgroundImageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundImageStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -545,6 +549,7 @@
 				2999FF632B627A47852969F4 /* StagePolicy.swift */,
 				B741289A69866F04220D2D14 /* Strings.swift */,
 				708AD7384F8DE95BB428F5DE /* ConnectionCheckProtocol.swift */,
+				54C258DDD400ACC33A7EC6C6 /* BackgroundImageStore.swift */,
 			);
 			path = core;
 			sourceTree = "<group>";
@@ -1008,6 +1013,7 @@
 				AAAC5E74C2D80FCE49D757F0 /* SettingsViewController.swift in Sources */,
 				ED38BC27794D1AB5F0346B4F /* ConnectionCheckProtocol.swift in Sources */,
 				93B204EDDFD6A9852B62AEA2 /* ConnectionCheck.swift in Sources */,
+				4EB2FA5E585D8D0F12510360 /* BackgroundImageStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1049,6 +1055,7 @@
 				41CAF153242EAFD242A9F2F6 /* SettingsViewController.swift in Sources */,
 				8950DE56122CEACD1793301C /* ConnectionCheckProtocol.swift in Sources */,
 				F5EE64787F6E545909583C45 /* ConnectionCheck.swift in Sources */,
+				29BC2C83BD8C2BADC887B12B /* BackgroundImageStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1114,6 +1121,7 @@
 				74A4404A40841A2EEA701358 /* SettingsViewController.swift in Sources */,
 				D05A28DF7092EF69A569887D /* ConnectionCheckProtocol.swift in Sources */,
 				9098BE75D28A799D4D2E091B /* ConnectionCheck.swift in Sources */,
+				4BEB6499D81281A1C924B8C7 /* BackgroundImageStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

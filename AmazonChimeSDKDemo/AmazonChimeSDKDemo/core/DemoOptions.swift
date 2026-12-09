@@ -15,7 +15,7 @@ enum OptionKey: String, CaseIterable {
     case theme, logLevel, serverUrl, callKit
     case joinMuted, noiseSuppression, echoReduction, audioMode, disableAudioRedundancy, reconnectTimeoutMs
     case cameraOnAtJoin, mirrorSelfView, videoOnlyStage
-    case backgroundEffect, backgroundBlurStrength, backgroundColor
+    case backgroundEffect, backgroundBlurStrength, backgroundColor, backgroundImage
     case maxContentShare
     case captionsSize, captionsLanguage
     case transcriptionEngine, transcriptionRegion, transcriptionIdentifyLanguage
@@ -289,6 +289,9 @@ enum DemoOptions {
         OptionSpec(.backgroundColor, param: "background-color", label: "Background color", group: .video,
                    audience: .user, applies: .live, persist: true, hidden: true,
                    kind: .text(placeholder: "#1d4ed8", pattern: "^#[0-9a-f]{6}$"), defaultValue: .text("#1d4ed8")),
+        OptionSpec(.backgroundImage, param: nil, label: "Background image", group: .video,
+                   audience: .user, applies: .live, persist: true, hidden: true,
+                   kind: .text(placeholder: "", pattern: "^[0-9]+\\.jpg$"), defaultValue: .text("")),
         OptionSpec(.maxContentShare, param: "max-content-share",
                    label: "Allow the maximum number of simultaneous content shares", group: .video,
                    section: Str.contentShareSection, audience: .developer, applies: .live,

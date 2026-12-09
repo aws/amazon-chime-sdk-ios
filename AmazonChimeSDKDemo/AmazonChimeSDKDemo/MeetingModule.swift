@@ -19,6 +19,7 @@ final class MeetingModule {
     private let logger = ConsoleLogger(name: "MeetingModule")
 
     let config = DemoConfig(store: UserDefaults.standard)
+    let backgroundImages = BackgroundImageStore(directory: BackgroundImageStore.appDirectory)
     let root = RootViewController()
     private(set) var activeMeeting: MeetingModel?
     private var meetings: [UUID: MeetingModel] = [:]
@@ -37,6 +38,7 @@ final class MeetingModule {
     }
 
     private init() {
+        config.set(.backgroundImage, text: backgroundImages.selection(config.string(.backgroundImage)))
         configToken = config.addListener { [weak self] key in
             if key == .theme { self?.applyTheme() }
         }

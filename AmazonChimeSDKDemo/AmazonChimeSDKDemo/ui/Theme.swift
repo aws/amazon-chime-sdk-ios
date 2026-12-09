@@ -181,6 +181,7 @@ enum Icon {
     static func circleDot(_ s: CGFloat = 16) -> UIImage? { image(["record.circle", "smallcircle.fill.circle"], size: s) }
     static func copy(_ s: CGFloat = 14) -> UIImage? { image(["doc.on.doc"], size: s) }
     static func shareUp(_ s: CGFloat = 14) -> UIImage? { image(["square.and.arrow.up"], size: s) }
+    static func imagePlus(_ s: CGFloat = 20) -> UIImage? { image(["photo.badge.plus", "plus.rectangle.on.rectangle"], size: s) }
     static func close(_ s: CGFloat = 14) -> UIImage? { image(["xmark"], size: s, weight: .semibold) }
     static func send(_ s: CGFloat = 18) -> UIImage? { image(["paperplane.fill"], size: s) }
     static func crown(_ s: CGFloat = 16) -> UIImage? { image(["crown.fill", "star.fill"], size: s) }

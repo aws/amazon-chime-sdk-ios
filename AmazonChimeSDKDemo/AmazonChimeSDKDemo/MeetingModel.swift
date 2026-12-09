@@ -215,7 +215,7 @@ final class MeetingModel: NSObject {
 
     private func configChanged(_ key: OptionKey) {
         switch key {
-        case .backgroundEffect, .backgroundBlurStrength, .backgroundColor:
+        case .backgroundEffect, .backgroundBlurStrength, .backgroundColor, .backgroundImage:
             applyBackground()
         case .mirrorSelfView:
             videoModel.mirrorSelfView = config.bool(.mirrorSelfView)
@@ -226,15 +226,18 @@ final class MeetingModel: NSObject {
         }
     }
 
-    /// Background effect (live option): blur strength, colour rendered into an image, or the beach image.
+    /// Background effect (live option): blur strength, colour rendered into an image, or an image (yours or the beach).
     /// When it cannot run the option goes back to None with a notice.
     private func applyBackground() {
         let effect = config.string(.backgroundEffect)
         if effect != "none" {
             config.remember("lastBackgroundEffect", effect)
         }
+        let upload = effect == "image"
+            ? MeetingModule.shared().backgroundImages.data(config.string(.backgroundImage)).flatMap { UIImage(data: $0) }
+            : nil
         let ok = videoModel.applyBackground(effect: effect, blurStrength: config.string(.backgroundBlurStrength),
-                                            colorHex: config.string(.backgroundColor))
+                                            colorHex: config.string(.backgroundColor), upload: upload)
         if !ok {
             config.set(.backgroundEffect, text: "none")
             toast(Str.backgroundUnavailable, ms: 6000)
