@@ -259,20 +259,26 @@ final class FeaturedSpeakerTracker {
 final class SpeakingTracker {
     static let hangMs: Int64 = 800
     private var lastLoudMs: [String: Int64] = [:]
+    private var loud = Set<String>()
 
-    /// `level` 0...1 (the SDK's 5 volume steps mapped by `levelFraction`).
+    /// `level` 0...1 (the SDK's 5 volume steps mapped by `levelFraction`). The SDK reports a level only
+    /// when it changes, so a steady level stays in effect until the next report.
     func update(attendeeId: String, level: Double, nowMs: Int64) {
         if level > 0.2 {
+            loud.insert(attendeeId)
+            lastLoudMs[attendeeId] = nowMs
+        } else if loud.remove(attendeeId) != nil {
             lastLoudMs[attendeeId] = nowMs
         }
     }
 
     func speaking(nowMs: Int64) -> Set<String> {
-        Set(lastLoudMs.filter { nowMs - $0.value <= Self.hangMs }.keys)
+        loud.union(lastLoudMs.filter { nowMs - $0.value <= Self.hangMs }.keys)
     }
 
     func remove(_ attendeeId: String) {
         lastLoudMs.removeValue(forKey: attendeeId)
+        loud.remove(attendeeId)
     }
 }
 
