@@ -747,10 +747,15 @@ final class MeetingPictureInPicture: NSObject, AVPictureInPictureControllerDeleg
         controller.canStartPictureInPictureAutomaticallyFromInline = true
     }
 
+    /// The app is in front again: close the window (it opens again the next time the app goes to the background).
+    func close() {
+        if controller.isPictureInPictureActive { controller.stopPictureInPicture() }
+    }
+
     /// The meeting screen is going away: no more automatic start, close the window.
     func stop() {
         controller.canStartPictureInPictureAutomaticallyFromInline = false
-        if controller.isPictureInPictureActive { controller.stopPictureInPicture() }
+        close()
         main?.tee.tap = nil
         inset?.tee.tap = nil
         main = nil

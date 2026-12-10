@@ -85,6 +85,8 @@ final class MeetingViewController: UIViewController {
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(voiceOverChanged),
                                                name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         model.onEvent = { [weak self] event in self?.handle(event) }
         configToken = config.addListener { [weak self] key in self?.configChanged(key) }
         stage.model = model
@@ -991,6 +993,11 @@ final class MeetingViewController: UIViewController {
         model.pictureInPictureAvailable = true
         pictureInPicture = pip
         updatePictureInPicture()
+    }
+
+    @objc private func appBecameActive() {
+        guard #available(iOS 15.0, *) else { return }
+        (pictureInPicture as? MeetingPictureInPicture)?.close()
     }
 
     private func updatePictureInPicture() {
