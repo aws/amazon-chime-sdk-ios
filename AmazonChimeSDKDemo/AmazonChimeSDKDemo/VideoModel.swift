@@ -291,7 +291,15 @@ final class VideoModel: NSObject {
 
     // MARK: Sending
 
-    func startSending(_ facade: AudioVideoFacade, maxBitRateKbps: UInt32 = 0) {
+    /// Your video's maximum bitrate (Video configuration; 0 is the SDK default), applied at once while sending.
+    var maxBitRateKbps: UInt32 = 0 {
+        didSet {
+            guard maxBitRateKbps != oldValue, isSending, let facade = sendingFacade else { return }
+            startSending(facade)
+        }
+    }
+
+    func startSending(_ facade: AudioVideoFacade) {
         sendingFacade = facade
         sendConfig = LocalVideoConfiguration(maxBitRateKbps: maxBitRateKbps)
         isSending = true

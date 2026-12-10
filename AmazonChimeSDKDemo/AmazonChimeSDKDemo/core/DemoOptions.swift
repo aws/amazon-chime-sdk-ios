@@ -218,6 +218,15 @@ enum AudioDevicesOption: String {
     var speaker: Bool { self != .neither }
 }
 
+/// The Video configuration dialog's max bitrate field: empty is 0 (the SDK default); nil when it is not a
+/// whole number of kbps.
+enum VideoMaxBitrate {
+    static func parse(_ text: String) -> UInt32? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? 0 : UInt32(trimmed)
+    }
+}
+
 enum DemoOptions {
     private static let capabilityChoices = [
         OptionChoice(value: "SendReceive", label: "Send and receive"),

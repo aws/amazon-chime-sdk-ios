@@ -705,6 +705,10 @@ final class MeetingViewController: UIViewController {
             items.append(SheetItem.action(SheetAction(Str.cameraOptions, icon: Icon.video(16)) { [weak self] in
                 self?.openCameraOptions()
             }))
+            items.append(SheetItem.action(SheetAction(Str.videoConfiguration, icon: Icon.sliders(),
+                                                      identifier: "menuVideoConfiguration") { [weak self] in
+                self?.openVideoConfiguration()
+            }))
         }
         if model.isReplica {
             items.append(SheetItem.action(SheetAction(model.isPromoted ? Str.demote : Str.promote, icon: Icon.crown()) { [weak self] in
@@ -871,6 +875,40 @@ final class MeetingViewController: UIViewController {
             self?.openBackgroundSettings()
         }))
         SheetViewController.present(from: self, title: Str.camera, items: items)
+    }
+
+    /// Your video's max bitrate, as in the old demos; Apply restarts your video with it when it is on.
+    private func openVideoConfiguration() {
+        let field = DemoTextField()
+        let current = model.videoModel.maxBitRateKbps
+        field.text = current > 0 ? String(current) : ""
+        field.setMutedPlaceholder(Str.sdkDefault)
+        field.keyboardType = .numberPad
+        field.accessibilityLabel = Str.videoMaxBitrate
+        field.accessibilityIdentifier = "editVideoMaxBitrate"
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        bar.items = [UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+                     UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak field] _ in
+                         field?.resignFirstResponder()
+                     })]
+        field.inputAccessoryView = bar
+        let label = UILabel.make(Str.videoMaxBitrate, font: Fonts.fieldLabel, color: Palette.textMuted)
+        label.isAccessibilityElement = false
+        let content = UIStackView(arrangedSubviews: [label, field])
+        content.axis = .vertical
+        content.spacing = 6
+        let dialog = DialogViewController(title: Str.videoConfiguration, body: nil, content: content, buttons: [
+            DialogButton(title: Str.cancel, style: .ghost),
+            DialogButton(title: Str.apply, style: .primary, identifier: "buttonApplyVideoConfiguration") { [weak self] in
+                guard let self = self else { return }
+                guard let kbps = VideoMaxBitrate.parse(field.text ?? "") else {
+                    ToastCenter.shared.show(Str.videoMaxBitrateInvalid)
+                    return
+                }
+                self.model.videoModel.maxBitRateKbps = kbps
+            },
+        ])
+        topmostPresented().present(dialog, animated: true)
     }
 
     private func openBackgroundSettings() {
