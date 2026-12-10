@@ -13,7 +13,7 @@ import Foundation
 
 enum OptionKey: String, CaseIterable {
     case theme, logLevel, serverUrl, callKit
-    case joinMuted, noiseSuppression, echoReduction, audioMode, disableAudioRedundancy, reconnectTimeoutMs
+    case joinMuted, noiseSuppression, echoReduction, audioMode, audioDevices, disableAudioRedundancy, reconnectTimeoutMs
     case cameraOnAtJoin, mirrorSelfView, videoOnlyStage
     case backgroundEffect, backgroundBlurStrength, backgroundColor, backgroundImage
     case maxContentShare
@@ -204,6 +204,20 @@ enum DemoRegions {
     }
 }
 
+/// The "Audio devices" option: which local audio devices the meeting opens.
+enum AudioDevicesOption: String {
+    case inputAndOutput = "inputAndOutput"
+    case outputOnly = "outputOnly"
+    case neither = "none"
+
+    init(_ values: OptionValues) {
+        self = AudioDevicesOption(rawValue: values.string(.audioDevices)) ?? .inputAndOutput
+    }
+
+    var microphone: Bool { self == .inputAndOutput }
+    var speaker: Bool { self != .neither }
+}
+
 enum DemoOptions {
     private static let capabilityChoices = [
         OptionChoice(value: "SendReceive", label: "Send and receive"),
@@ -258,6 +272,13 @@ enum DemoOptions {
                                   OptionChoice(value: "mono48k", label: "Mono 48 kHz"),
                                   OptionChoice(value: "mono16k", label: "Mono 16 kHz")], segmented: false),
                    defaultValue: .text("stereo48k")),
+        OptionSpec(.audioDevices, param: "audio-devices", label: "Audio devices",
+                   help: "Output only and None join without a microphone; None also without a speaker.",
+                   group: .audio, section: Str.optionsSection, audience: .developer, applies: .join,
+                   kind: .select([OptionChoice(value: AudioDevicesOption.inputAndOutput.rawValue, label: "Input and output"),
+                                  OptionChoice(value: AudioDevicesOption.outputOnly.rawValue, label: "Output only"),
+                                  OptionChoice(value: AudioDevicesOption.neither.rawValue, label: "None")], segmented: false),
+                   defaultValue: .text(AudioDevicesOption.inputAndOutput.rawValue)),
         OptionSpec(.disableAudioRedundancy, param: "disable-audio-redundancy", label: "Disable audio redundancy (RED)",
                    group: .audio, section: Str.optionsSection, audience: .developer, applies: .join,
                    kind: .boolean, defaultValue: .bool(false)),

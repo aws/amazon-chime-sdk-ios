@@ -281,7 +281,7 @@ final class DevicePickers {
     }
 
     private var micAllowed: Bool {
-        Permissions.micStatus == .granted && !(model?.listenOnly ?? false)
+        Permissions.micStatus == .granted && !(model?.listenOnly ?? false) && (model?.audioDevicesOption.microphone ?? true)
     }
 
     func refresh() {
@@ -324,7 +324,7 @@ final class DevicePickers {
             .separator,
         ]
         guard micAllowed else {
-            items.append(.note(Str.accessOff(Str.microphone)))
+            items.append(.note(model?.audioDevicesOption.microphone == false ? Str.audioDevicesNoMicrophone : Str.accessOff(Str.microphone)))
             present(Str.microphone, items) { [weak self] in self?.refresh() }
             return
         }

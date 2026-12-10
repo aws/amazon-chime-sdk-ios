@@ -525,6 +525,12 @@ final class MeetingViewController: UIViewController {
     }
 
     private func renderMic() {
+        if !model.audioDevicesOption.microphone {
+            micButton.render(on: false, enabled: false)
+            micButton.setIcon(Icon.micOff(22), label: Str.microphoneBlockedLabel)
+            micButton.showDot(false)
+            return
+        }
         if model.listenOnly {
             // No microphone: a muted, marked button; a tap explains and offers Settings.
             micButton.render(on: false, enabled: true)
@@ -837,7 +843,11 @@ final class MeetingViewController: UIViewController {
     /// Speaker routes, noise suppression and "Mute incoming audio".
     private func openAudioOptions() {
         var items: [SheetItem] = [.header(Str.speaker)]
-        items.append(contentsOf: DeviceMenu.speakers(model) {})
+        if model.audioDevicesOption.speaker {
+            items.append(contentsOf: DeviceMenu.speakers(model) {})
+        } else {
+            items.append(.note(Str.audioDevicesNoSpeaker))
+        }
         items.append(.separator)
         items.append(SheetItem.action(SheetAction(Str.noiseSuppression, detail: Str.noiseSuppressionDescription, icon: Icon.audioLines(),
                                                   checked: config.bool(.noiseSuppression), keepOpen: true) { [weak self] in
@@ -845,7 +855,7 @@ final class MeetingViewController: UIViewController {
             self.config.set(.noiseSuppression, bool: !self.config.bool(.noiseSuppression))
         }))
         items.append(SheetItem.action(SheetAction(Str.muteIncomingAudio, icon: Icon.volumeOff(), checked: model.isPlaybackMuted,
-                                                  keepOpen: true) { [weak self] in
+                                                  enabled: model.audioDevicesOption.speaker, keepOpen: true) { [weak self] in
             self?.model.togglePlaybackMute()
         }))
         SheetViewController.present(from: self, title: Str.audioOptions, items: items)

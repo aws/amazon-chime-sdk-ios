@@ -81,6 +81,7 @@ final class MeetingModel: NSObject {
     let joinResponse: JoinMeetingResponse
     let configuration: MeetingSessionConfiguration
     let audioVideoConfig: AudioVideoConfiguration
+    let audioDevicesOption: AudioDevicesOption
     let callKitOption: CallKitOption
     let logger: ConsoleLogger
     let postLogger: PostLogger
@@ -122,6 +123,7 @@ final class MeetingModel: NSObject {
     private(set) var isMuted = false
     /// Joined without microphone permission: audio output only, always muted.
     private(set) var listenOnly = false
+    private var hasMicrophone: Bool { audioDevicesOption.microphone && !listenOnly }
     private(set) var isLocalVideoOn = false
     private(set) var cameraSendAvailable = true
     private(set) var isPlaybackMuted = false
@@ -185,6 +187,7 @@ final class MeetingModel: NSObject {
         self.joinResponse = joinResponse
         configuration = JoinRequestService.sessionConfiguration(from: joinResponse)
         audioVideoConfig = JoinRequestService.audioVideoConfiguration(values: config.snapshot, configuration: configuration)
+        audioDevicesOption = AudioDevicesOption(config.snapshot)
         callKitOption = JoinRequestService.callKitOption(config.string(.callKit))
         logger = ConsoleLogger(name: "MeetingModel", level: JoinRequestService.logLevel(config.string(.logLevel)))
         // Log uploads follow the developer "Server URL" override too.
@@ -306,7 +309,7 @@ final class MeetingModel: NSObject {
     /// The SDK refuses to start with microphone input when record permission is missing, so without
     /// it the meeting is joined listen-only (output only, no permission needed).
     private func startConfiguration() -> AudioVideoConfiguration {
-        listenOnly = Permissions.micStatus != .granted
+        listenOnly = audioDevicesOption.microphone && Permissions.micStatus != .granted
         guard listenOnly else { return audioVideoConfig }
         logger.info(msg: "[DEMO] No microphone permission: joining listen-only")
         return AudioVideoConfiguration(audioMode: audioVideoConfig.audioMode, audioDeviceCapabilities: .outputOnly,
@@ -318,10 +321,10 @@ final class MeetingModel: NSObject {
 
     private func afterStart(muted: Bool, cameraOn: Bool) {
         // Join muted: the SDK accepts a local mute as soon as start() has set the audio client up.
-        if muted || replicaDemoted || listenOnly {
+        if muted || replicaDemoted || !hasMicrophone {
             setMuted(true)
         }
-        if listenOnly && !isMuted {
+        if !hasMicrophone && !isMuted {
             isMuted = true
             onEvent?(.mute)
         }
@@ -419,8 +422,9 @@ final class MeetingModel: NSObject {
     // MARK: Mute
 
     func toggleMute() {
-        // A demoted replica attendee stays muted (the dock disables Mute; keyboard shortcuts come here).
-        guard !replicaDemoted else { return }
+        // A demoted replica attendee, or a meeting without a microphone, stays muted (the dock disables Mute;
+        // keyboard shortcuts come here).
+        guard !replicaDemoted, audioDevicesOption.microphone else { return }
         if listenOnly {
             toast(Str.listenOnly, ms: 6000, actions: [ToastCenter.Action(title: Str.openSettings) { Permissions.openAppSettings() }])
             return
@@ -437,7 +441,7 @@ final class MeetingModel: NSObject {
     }
 
     private func applyMute(_ muted: Bool) {
-        if listenOnly && !muted {
+        if !hasMicrophone && !muted {
             // No microphone: keep the system call UI muted too.
             if let call = call { CallKitManager.shared().setMuted(for: call, isMuted: true) }
             return

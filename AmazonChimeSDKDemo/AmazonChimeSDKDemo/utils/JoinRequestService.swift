@@ -60,6 +60,14 @@ enum JoinRequestService {
         }
     }
 
+    static func audioDeviceCapabilities(_ devices: AudioDevicesOption) -> AudioDeviceCapabilities {
+        switch devices {
+        case .inputAndOutput: return .inputAndOutput
+        case .outputOnly: return .outputOnly
+        case .neither: return .none
+        }
+    }
+
     static func callKitOption(_ value: String) -> CallKitOption {
         switch value {
         case "incoming": return .incoming
@@ -78,7 +86,7 @@ enum JoinRequestService {
         }
     }
 
-    /// Audio mode, redundancy, reconnect timeout and CallKit from the options; the camera cap from the meeting's features.
+    /// Audio mode, audio devices, redundancy, reconnect timeout and CallKit from the options; the camera cap from the meeting's features.
     static func audioVideoConfiguration(values: OptionValues, configuration: MeetingSessionConfiguration) -> AudioVideoConfiguration {
         let meetingMax = configuration.meetingFeatures.videoMaxResolution
         let videoMaxResolution: VideoResolution
@@ -89,7 +97,7 @@ enum JoinRequestService {
             videoMaxResolution = AudioVideoConfiguration.defaultVideoMaxResolution
         }
         return AudioVideoConfiguration(audioMode: audioMode(values.string(.audioMode)),
-                                       audioDeviceCapabilities: .inputAndOutput,
+                                       audioDeviceCapabilities: audioDeviceCapabilities(AudioDevicesOption(values)),
                                        callKitEnabled: callKitOption(values.string(.callKit)) != .disabled,
                                        enableAudioRedundancy: !values.bool(.disableAudioRedundancy),
                                        videoMaxResolution: videoMaxResolution,

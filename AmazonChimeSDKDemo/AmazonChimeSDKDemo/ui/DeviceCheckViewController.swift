@@ -370,16 +370,20 @@ final class DeviceCheckViewController: UIViewController {
     // MARK: Toggles
 
     private func renderToggles() {
-        let micProblemOn = Permissions.micDenied
-        micToggle.apply(micOn && !micProblemOn ? .on : .off,
-                        image: micOn && !micProblemOn ? Icon.mic() : Icon.micOff(), problem: micProblemOn)
+        let noMicrophone = !model.audioDevicesOption.microphone
+        let micProblemOn = Permissions.micDenied && !noMicrophone
+        let micLive = micOn && !micProblemOn && !noMicrophone
+        micToggle.apply(micLive ? .on : .off, image: micLive ? Icon.mic() : Icon.micOff(), problem: micProblemOn)
+        micToggle.isEnabled = !noMicrophone
         micToggle.accessibilityIdentifier = "toggleMic"
-        micToggle.accessibilityLabel = micProblemOn ? Str.microphoneBlockedLabel : (micOn ? Str.joinWithMicOn : Str.joinWithMicMuted)
+        micToggle.accessibilityLabel = micProblemOn || noMicrophone
+            ? Str.microphoneBlockedLabel : (micOn ? Str.joinWithMicOn : Str.joinWithMicMuted)
         let camProblem = cameraProblemState != nil
         cameraToggle.apply(cameraOn ? .on : .off, image: cameraOn ? Icon.video() : Icon.videoOff(), problem: camProblem)
         cameraToggle.accessibilityIdentifier = "toggleCamera"
         cameraToggle.accessibilityLabel = camProblem ? Str.cameraUnavailable : (cameraOn ? Str.joinWithCameraOn : Str.joinWithCameraOff)
-        micProblem.show(micProblemOn ? Str.accessOff(Str.microphone) : nil, action: micProblemOn ? Str.openSettings : nil)
+        micProblem.show(noMicrophone ? Str.audioDevicesNoMicrophone : (micProblemOn ? Str.accessOff(Str.microphone) : nil),
+                        action: micProblemOn ? Str.openSettings : nil)
         let effect = config.string(.backgroundEffect)
         let effectOn = effect != "none"
         let wouldUse = effectOn ? effect : (config.remembered("lastBackgroundEffect") ?? "blur")

@@ -370,7 +370,9 @@ enum Permissions {
     static var cameraStatus: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .video) }
     static var micDenied: Bool { micStatus == .denied }
     static var cameraDenied: Bool { cameraStatus == .denied || cameraStatus == .restricted }
-    static var needsPrompt: Bool { micStatus == .undetermined || cameraStatus == .notDetermined }
+    static func needsPrompt(microphone: Bool) -> Bool {
+        (microphone && micStatus == .undetermined) || cameraStatus == .notDetermined
+    }
 
     static func requestMic(_ completion: @escaping (Bool) -> Void) {
         switch micStatus {
@@ -394,9 +396,13 @@ enum Permissions {
         }
     }
 
-    /// Asks for whichever is undetermined, microphone first.
-    static func requestBoth(_ completion: @escaping () -> Void) {
-        requestMic { _ in requestCamera { _ in completion() } }
+    /// Asks for whichever is undetermined, microphone first (`microphone` false: the camera only).
+    static func requestBoth(microphone: Bool, _ completion: @escaping () -> Void) {
+        if microphone {
+            requestMic { _ in requestCamera { _ in completion() } }
+        } else {
+            requestCamera { _ in completion() }
+        }
     }
 
     static func openAppSettings() {

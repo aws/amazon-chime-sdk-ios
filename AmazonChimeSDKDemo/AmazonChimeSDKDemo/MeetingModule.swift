@@ -133,9 +133,10 @@ final class MeetingModule {
                          cameraOn: config.bool(.cameraOnAtJoin) && Permissions.cameraStatus == .authorized)
         case .disabled:
             activeMeeting = model
-            if Permissions.needsPrompt {
+            let microphone = model.audioDevicesOption.microphone
+            if Permissions.needsPrompt(microphone: microphone) {
                 root.show(PermissionViewController(mode: .ask) { [weak self] in self?.afterPermissions(model) })
-                Permissions.requestBoth { [weak self] in self?.afterPermissions(model) }
+                Permissions.requestBoth(microphone: microphone) { [weak self] in self?.afterPermissions(model) }
             } else {
                 afterPermissions(model)
             }
@@ -146,8 +147,9 @@ final class MeetingModule {
 
     private func afterPermissions(_ model: MeetingModel) {
         guard activeMeeting === model, !(root.current is DeviceCheckViewController) else { return }
-        if Permissions.needsPrompt { return } // still waiting for the system prompts
-        if Permissions.micDenied && Permissions.cameraDenied && !permissionHandled.contains(model.uuid) {
+        let microphone = model.audioDevicesOption.microphone
+        if Permissions.needsPrompt(microphone: microphone) { return } // still waiting for the system prompts
+        if microphone && Permissions.micDenied && Permissions.cameraDenied && !permissionHandled.contains(model.uuid) {
             permissionHandled.insert(model.uuid)
             root.show(PermissionViewController(mode: .blocked) { [weak self] in self?.showDeviceCheck(model) })
             return
@@ -191,7 +193,9 @@ final class MeetingModule {
             self.meetingEnded(model, reason: reason)
         }
         // The call starts audio at once, so the microphone prompt is answered first.
-        Permissions.requestMic { _ in
+        let requestMic: (@escaping (Bool) -> Void) -> Void =
+            model.audioDevicesOption.microphone ? Permissions.requestMic : { $0(false) }
+        requestMic { _ in
             switch model.callKitOption {
             case .incoming:
                 let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
