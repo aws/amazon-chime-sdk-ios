@@ -28,6 +28,12 @@ struct JoinRequest: Equatable {
     var videoCapability: String?
     var contentCapability: String?
 
+    /// Continue needs a meeting and a name other than spaces.
+    static func canSubmit(meeting: String, name: String) -> Bool {
+        !meeting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Builds the request from the option values.
     static func from(config values: OptionValues, meeting: String, name: String, region: String) -> JoinRequest {
         var request = JoinRequest(meeting: meeting, name: name, region: region)

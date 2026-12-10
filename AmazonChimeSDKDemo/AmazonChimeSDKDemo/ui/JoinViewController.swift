@@ -35,6 +35,7 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
     private var meetingFromLink: String
     private var statusHeight: NSLayoutConstraint?
     private let actionsRow = UIStackView()
+    private var busy = false
 
     init(config: DemoConfig) {
         self.config = config
@@ -52,6 +53,7 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         buildLayout()
         meetingField.text = config.meeting
         nameField.text = config.name
+        updateContinue()
         updateRegionLabel()
         if !regionChosen { fetchNearestRegion() }
         lookupNow()
@@ -111,6 +113,7 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         nameField.returnKeyType = .join
         nameField.delegate = self
         nameField.textContentType = .name
+        nameField.addAction(UIAction { [weak self] _ in self?.updateContinue() }, for: .editingChanged)
 
         // Two lines tall whatever it says (or while the lookup runs), text centred, so Continue below it
         // stays put between an existing meeting, a new one and the lookup.
@@ -226,6 +229,7 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
 
     @objc private func meetingChanged() {
         meetingFromLink = ""
+        updateContinue()
         lookupWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.lookupNow() }
         lookupWork = work
@@ -331,10 +335,15 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
     }
 
     func setBusy(_ busy: Bool) {
-        continueButton.isEnabled = !busy
+        self.busy = busy
+        updateContinue()
         meetingField.isEnabled = !busy
         nameField.isEnabled = !busy
         progress.setRunning(busy, label: Str.connecting)
+    }
+
+    private func updateContinue() {
+        continueButton.isEnabled = !busy && JoinRequest.canSubmit(meeting: meetingField.text ?? "", name: nameField.text ?? "")
     }
 
     // MARK: UITextFieldDelegate
