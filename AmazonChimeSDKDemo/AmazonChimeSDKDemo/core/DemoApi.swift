@@ -331,3 +331,15 @@ extension Result {
         return nil
     }
 }
+
+extension RunLoop {
+    /// Runs this run loop, so main-queue work such as SDK callbacks still happens, until `done` returns true or
+    /// the timeout passes; returns `done()`.
+    func run(until done: () -> Bool, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !done() && Date() < deadline {
+            _ = run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.05)))
+        }
+        return done()
+    }
+}

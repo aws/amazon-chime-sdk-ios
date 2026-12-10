@@ -328,6 +328,17 @@ final class MeetingModule {
         completion()
     }
 
+    /// The app is being terminated: stops every meeting, waits up to 2 s for the SDK to report the stop so the
+    /// others see you leave at once, and ends the CallKit calls.
+    func leaveBeforeTermination() {
+        let models = Array(meetings.values)
+        models.forEach { $0.stopNow() }
+        _ = RunLoop.main.run(until: { models.allSatisfy { $0.hasEnded } }, timeout: 2)
+        for call in models.compactMap({ $0.call }) {
+            CallKitManager.shared().reportCallEndedFromRemote(with: call, reason: .remoteEnded)
+        }
+    }
+
     // MARK: Audio session
 
     func configureAudioSession() {

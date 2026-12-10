@@ -134,6 +134,7 @@ final class MeetingModel: NSObject {
     private var poorSince: Date?
     private var weakPromptShown = false
     private var stopped = false
+    private(set) var hasEnded = false
     var selectedAudioDevice: MediaDevice?
     var isAppInBackground = false {
         didSet { applyBackgroundState() }
@@ -374,6 +375,17 @@ final class MeetingModel: NSObject {
         }
     }
 
+    /// Stops at once, without CallKit's end-call request: CallKit ended the call, or the app is being terminated.
+    func stopNow() {
+        leaveRequested = true
+        if everStarted {
+            stopSession()
+        } else {
+            // Declined, unanswered or ended before audio started: no stop callback will come.
+            finish(.left)
+        }
+    }
+
     private func stopSession() {
         guard !stopped else { return }
         stopped = true
@@ -390,6 +402,7 @@ final class MeetingModel: NSObject {
     }
 
     private func finish(_ reason: LeaveReason) {
+        hasEnded = true
         tickTimer?.invalidate()
         tickTimer = nil
         if let token = configToken {
@@ -938,16 +951,7 @@ final class MeetingModel: NSObject {
                 self.afterStart(muted: self.callKitMuted, cameraOn: self.callKitCameraOn)
             }
         }
-        call.isEndedHandler = { [weak self] in
-            guard let self = self else { return }
-            self.leaveRequested = true
-            if self.everStarted {
-                self.stopSession()
-            } else {
-                // Declined, unanswered or ended before audio started: no stop callback will come.
-                self.finish(.left)
-            }
-        }
+        call.isEndedHandler = { [weak self] in self?.stopNow() }
         call.isRefusedHandler = { [weak self] error in
             guard let self = self, !self.everStarted else { return }
             self.finish(.failedToJoin(Str.callKitRefused(error.localizedDescription)))

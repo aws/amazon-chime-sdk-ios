@@ -28,14 +28,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
-        // If the app is force killed while a CallKit meeting is in progress,
-        // provider(_: CXProvider, perform action: CXEndCallAction) will not be called,
-        // so invoke isEndedHandler() directly.
-        if let call = MeetingModule.shared().activeMeeting?.call {
-            call.isEndedHandler?()
-        } else {
-            MeetingModule.shared().endActiveMeeting {}
-        }
+        MeetingModule.shared().leaveBeforeTermination()
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
