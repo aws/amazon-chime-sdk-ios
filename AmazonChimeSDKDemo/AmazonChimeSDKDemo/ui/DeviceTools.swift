@@ -259,6 +259,8 @@ final class DevicePickers {
     weak var presenter: UIViewController?
     /// A microphone test ended (Settings restarts its inline level).
     var onMicTestFinished: (() -> Void)?
+    /// A row the Audio devices option leaves out was tapped (the device page opens Settings > Audio).
+    var onNotUsed: (() -> Void)?
     private weak var model: MeetingModel?
     private let config: DemoConfig
     private let inMeeting: Bool
@@ -281,17 +283,19 @@ final class DevicePickers {
     }
 
     private var micAllowed: Bool {
-        Permissions.micStatus == .granted && !(model?.listenOnly ?? false) && (model?.audioDevicesOption.microphone ?? true)
+        Permissions.micStatus == .granted && !(model?.listenOnly ?? false)
     }
 
     func refresh() {
         guard let model = model else { return }
         let active = model.activeAudioDevice
         let input = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
+        let audioDevices = model.audioDevicesOption
+        let notUsed = Str.notUsedByAudioDevices(audioDevices.label)
         let micValue = micAllowed ? (input ?? active?.label ?? Str.deviceSelectionUnavailable) : Str.microphoneBlockedLabel
-        microphone.setValue(micValue, accessibilityName: Str.microphone)
-        speaker.setValue(model.selectedAudioDevice?.label ?? active?.label ?? Str.deviceSelectionUnavailable,
-                         accessibilityName: Str.speaker)
+        microphone.setValue(audioDevices.microphone ? micValue : notUsed, accessibilityName: Str.microphone)
+        speaker.setValue(audioDevices.speaker ? (model.selectedAudioDevice?.label ?? active?.label ?? Str.deviceSelectionUnavailable)
+                                              : notUsed, accessibilityName: Str.speaker)
         let current = model.videoModel.currentCamera
         camera.setValue(current.map { VideoModel.label(of: $0) } ?? Str.deviceSelectionUnavailable, accessibilityName: Str.camera)
         camera.isEnabled = !model.videoDisabled
@@ -313,6 +317,10 @@ final class DevicePickers {
     }
 
     private func openMicrophoneMenu() {
+        guard model?.audioDevicesOption.microphone ?? true else {
+            onNotUsed?()
+            return
+        }
         micTester.onLabel = nil
         var items: [SheetItem] = [
             .note(Str.microphoneRouteNote),
@@ -324,7 +332,7 @@ final class DevicePickers {
             .separator,
         ]
         guard micAllowed else {
-            items.append(.note(model?.audioDevicesOption.microphone == false ? Str.audioDevicesNoMicrophone : Str.accessOff(Str.microphone)))
+            items.append(.note(Str.accessOff(Str.microphone)))
             present(Str.microphone, items) { [weak self] in self?.refresh() }
             return
         }
@@ -375,6 +383,10 @@ final class DevicePickers {
 
     private func openSpeakerMenu() {
         guard let model = model else { return }
+        guard model.audioDevicesOption.speaker else {
+            onNotUsed?()
+            return
+        }
         var items = DeviceMenu.speakers(model) { [weak self] in self?.refresh() }
         items.append(.separator)
         let tone = SheetRow(action: SheetAction(Str.playTestSound, detail: Str.playTestSoundDescription, icon: Icon.play(),

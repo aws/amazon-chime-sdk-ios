@@ -69,6 +69,10 @@ final class DeviceCheckViewController: UIViewController {
         buildLayout()
         configToken = config.addListener { [weak self] key in
             if key == .backgroundEffect || key == .noiseSuppression { self?.renderToggles() }
+            if key == .audioDevices {
+                self?.renderToggles()
+                self?.refreshPickers()
+            }
         }
         startConnectionCheck()
         model.videoModel.mirrorSelfView = config.bool(.mirrorSelfView)
@@ -181,6 +185,10 @@ final class DeviceCheckViewController: UIViewController {
         ])
 
         pickers.presenter = self
+        pickers.onNotUsed = { [weak self] in
+            guard let self = self else { return }
+            MeetingModule.shared().presentSettings(from: self, tab: .audio, devices: self.model)
+        }
         micProblem.onAction = { Permissions.openAppSettings() }
         cameraProblem.onAction = { Permissions.openAppSettings() }
 
@@ -376,14 +384,13 @@ final class DeviceCheckViewController: UIViewController {
         micToggle.apply(micLive ? .on : .off, image: micLive ? Icon.mic() : Icon.micOff(), problem: micProblemOn)
         micToggle.isEnabled = !noMicrophone
         micToggle.accessibilityIdentifier = "toggleMic"
-        micToggle.accessibilityLabel = micProblemOn || noMicrophone
-            ? Str.microphoneBlockedLabel : (micOn ? Str.joinWithMicOn : Str.joinWithMicMuted)
+        micToggle.accessibilityLabel = noMicrophone ? Str.microphoneNotUsed
+            : (micProblemOn ? Str.microphoneBlockedLabel : (micOn ? Str.joinWithMicOn : Str.joinWithMicMuted))
         let camProblem = cameraProblemState != nil
         cameraToggle.apply(cameraOn ? .on : .off, image: cameraOn ? Icon.video() : Icon.videoOff(), problem: camProblem)
         cameraToggle.accessibilityIdentifier = "toggleCamera"
         cameraToggle.accessibilityLabel = camProblem ? Str.cameraUnavailable : (cameraOn ? Str.joinWithCameraOn : Str.joinWithCameraOff)
-        micProblem.show(noMicrophone ? Str.audioDevicesNoMicrophone : (micProblemOn ? Str.accessOff(Str.microphone) : nil),
-                        action: micProblemOn ? Str.openSettings : nil)
+        micProblem.show(micProblemOn ? Str.accessOff(Str.microphone) : nil, action: micProblemOn ? Str.openSettings : nil)
         let effect = config.string(.backgroundEffect)
         let effectOn = effect != "none"
         let wouldUse = effectOn ? effect : (config.remembered("lastBackgroundEffect") ?? "blur")

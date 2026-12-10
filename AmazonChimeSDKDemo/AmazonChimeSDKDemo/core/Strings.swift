@@ -68,8 +68,11 @@ enum Str {
     static let joinWithCameraOff = "Join with camera off"
     static let microphoneBlockedLabel = "Microphone unavailable"
     static let listenOnly = "Microphone access is off for this app, so you are in the meeting listen-only."
-    static let audioDevicesNoMicrophone = "No microphone: the Audio devices developer option is Output only or None."
-    static let audioDevicesNoSpeaker = "No speaker: the Audio devices developer option is None."
+    static func joinedWithoutAudioInput(_ audioDevices: String) -> String {
+        "You joined with Audio devices set to \(audioDevices), so there is no microphone. Change it in Settings, then rejoin."
+    }
+    static let microphoneNotUsed = "No microphone in this meeting"
+    static func notUsedByAudioDevices(_ audioDevices: String) -> String { "Not used (Audio devices: \(audioDevices))" }
     static func backgroundToggle(_ effect: String) -> String { "Background effect: \(effect)" }
     static let microphone = "Microphone"
     static let speaker = "Speaker"
@@ -141,8 +144,9 @@ enum Str {
     static let audioOptions = "Audio options"
     static let cameraOptions = "Camera options"
     static let videoConfiguration = "Video configuration"
-    static let videoMaxBitrate = "Local video max bitrate (kbps)"
-    static let sdkDefault = "SDK default"
+    static let videoMaxBitrate = "Maximum bitrate (kbps)"
+    static let videoMaxBitrateDefault = "SDK default"
+    static func videoMaxBitrateValue(_ kbps: UInt32) -> String { "Up to \(kbps) kbps" }
     static let apply = "Apply"
     static let videoMaxBitrateInvalid = "Enter the bitrate as a whole number of kbps."
     static let endMeetingForEveryone = "End meeting for everyone"

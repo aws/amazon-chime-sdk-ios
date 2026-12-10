@@ -526,7 +526,8 @@ final class MeetingViewController: UIViewController {
 
     private func renderMic() {
         if !model.audioDevicesOption.microphone {
-            micButton.render(on: false, enabled: false)
+            // A tap explains why and offers Settings.
+            micButton.render(on: false, enabled: true)
             micButton.setIcon(Icon.micOff(22), label: Str.microphoneBlockedLabel)
             micButton.showDot(false)
             return
@@ -697,7 +698,9 @@ final class MeetingViewController: UIViewController {
         items.append(SheetItem.action(SheetAction(Str.meetingDetails, icon: Icon.info(), identifier: "menuMeetingDetails") { [weak self] in
             self?.showMeetingDetails()
         }))
-        items.append(SheetItem.action(SheetAction(Str.audioOptions, icon: Icon.mic(16)) { [weak self] in self?.openAudioOptions() }))
+        if model.audioDevicesOption.speaker {
+            items.append(SheetItem.action(SheetAction(Str.audioOptions, icon: Icon.mic(16)) { [weak self] in self?.openAudioOptions() }))
+        }
         if phoneLayout {
             items.append(moreShareItem())
         }
@@ -705,8 +708,10 @@ final class MeetingViewController: UIViewController {
             items.append(SheetItem.action(SheetAction(Str.cameraOptions, icon: Icon.video(16)) { [weak self] in
                 self?.openCameraOptions()
             }))
-            items.append(SheetItem.action(SheetAction(Str.videoConfiguration, icon: Icon.sliders(),
-                                                      identifier: "menuVideoConfiguration") { [weak self] in
+            let kbps = model.videoModel.maxBitRateKbps
+            items.append(SheetItem.action(SheetAction(Str.videoConfiguration,
+                                                      detail: kbps > 0 ? Str.videoMaxBitrateValue(kbps) : Str.videoMaxBitrateDefault,
+                                                      icon: Icon.sliders(), identifier: "menuVideoConfiguration") { [weak self] in
                 self?.openVideoConfiguration()
             }))
         }
@@ -847,19 +852,17 @@ final class MeetingViewController: UIViewController {
     /// Speaker routes, noise suppression and "Mute incoming audio".
     private func openAudioOptions() {
         var items: [SheetItem] = [.header(Str.speaker)]
-        if model.audioDevicesOption.speaker {
-            items.append(contentsOf: DeviceMenu.speakers(model) {})
-        } else {
-            items.append(.note(Str.audioDevicesNoSpeaker))
-        }
+        items.append(contentsOf: DeviceMenu.speakers(model) {})
         items.append(.separator)
-        items.append(SheetItem.action(SheetAction(Str.noiseSuppression, detail: Str.noiseSuppressionDescription, icon: Icon.audioLines(),
-                                                  checked: config.bool(.noiseSuppression), keepOpen: true) { [weak self] in
-            guard let self = self else { return }
-            self.config.set(.noiseSuppression, bool: !self.config.bool(.noiseSuppression))
-        }))
+        if model.hasMicrophone {
+            items.append(SheetItem.action(SheetAction(Str.noiseSuppression, detail: Str.noiseSuppressionDescription, icon: Icon.audioLines(),
+                                                      checked: config.bool(.noiseSuppression), keepOpen: true) { [weak self] in
+                guard let self = self else { return }
+                self.config.set(.noiseSuppression, bool: !self.config.bool(.noiseSuppression))
+            }))
+        }
         items.append(SheetItem.action(SheetAction(Str.muteIncomingAudio, icon: Icon.volumeOff(), checked: model.isPlaybackMuted,
-                                                  enabled: model.audioDevicesOption.speaker, keepOpen: true) { [weak self] in
+                                                  keepOpen: true) { [weak self] in
             self?.model.togglePlaybackMute()
         }))
         SheetViewController.present(from: self, title: Str.audioOptions, items: items)
@@ -882,7 +885,7 @@ final class MeetingViewController: UIViewController {
         let field = DemoTextField()
         let current = model.videoModel.maxBitRateKbps
         field.text = current > 0 ? String(current) : ""
-        field.setMutedPlaceholder(Str.sdkDefault)
+        field.setMutedPlaceholder(Str.videoMaxBitrateDefault)
         field.keyboardType = .numberPad
         field.accessibilityLabel = Str.videoMaxBitrate
         field.accessibilityIdentifier = "editVideoMaxBitrate"

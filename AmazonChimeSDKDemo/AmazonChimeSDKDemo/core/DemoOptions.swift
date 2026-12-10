@@ -216,6 +216,7 @@ enum AudioDevicesOption: String {
 
     var microphone: Bool { self == .inputAndOutput }
     var speaker: Bool { self != .neither }
+    var label: String { DemoOptions.spec(.audioDevices).label(forValue: rawValue) }
 }
 
 /// The Video configuration dialog's max bitrate field: empty is 0 (the SDK default); nil when it is not a
@@ -281,9 +282,7 @@ enum DemoOptions {
                                   OptionChoice(value: "mono48k", label: "Mono 48 kHz"),
                                   OptionChoice(value: "mono16k", label: "Mono 16 kHz")], segmented: false),
                    defaultValue: .text("stereo48k")),
-        OptionSpec(.audioDevices, param: "audio-devices", label: "Audio devices",
-                   help: "Output only and None join without a microphone; None also without a speaker.",
-                   group: .audio, section: Str.optionsSection, audience: .developer, applies: .join,
+        OptionSpec(.audioDevices, param: "audio-devices", label: "Audio devices", group: .audio, section: Str.optionsSection, audience: .developer, applies: .join,
                    kind: .select([OptionChoice(value: AudioDevicesOption.inputAndOutput.rawValue, label: "Input and output"),
                                   OptionChoice(value: AudioDevicesOption.outputOnly.rawValue, label: "Output only"),
                                   OptionChoice(value: AudioDevicesOption.neither.rawValue, label: "None")], segmented: false),

@@ -350,9 +350,10 @@ final class SettingsViewController: UIViewController {
         case .audio:
             var views: [UIView] = [sectionTitle(Str.devicesSection), deviceField(Str.microphone, pickers.microphone)]
             if micBlocked {
-                micProblem.show(microphoneOpened ? Str.accessOff(Str.microphone) : Str.audioDevicesNoMicrophone,
-                                action: microphoneOpened && Permissions.micDenied ? Str.openSettings : nil)
-                views.append(micProblem)
+                if microphoneOpened {
+                    micProblem.show(Str.accessOff(Str.microphone), action: Permissions.micDenied ? Str.openSettings : nil)
+                    views.append(micProblem)
+                }
             } else {
                 views.append(inputLevelRow)
             }

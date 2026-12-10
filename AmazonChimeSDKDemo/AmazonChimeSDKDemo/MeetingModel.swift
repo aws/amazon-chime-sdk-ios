@@ -81,7 +81,10 @@ final class MeetingModel: NSObject {
     let joinResponse: JoinMeetingResponse
     let configuration: MeetingSessionConfiguration
     let audioVideoConfig: AudioVideoConfiguration
-    let audioDevicesOption: AudioDevicesOption
+    /// The Audio devices option: the current setting until audio starts (the device page links to it), then the
+    /// one the meeting joined with.
+    var audioDevicesOption: AudioDevicesOption { joinedAudioDevices ?? AudioDevicesOption(config.snapshot) }
+    private var joinedAudioDevices: AudioDevicesOption?
     let callKitOption: CallKitOption
     let logger: ConsoleLogger
     let postLogger: PostLogger
@@ -123,7 +126,7 @@ final class MeetingModel: NSObject {
     private(set) var isMuted = false
     /// Joined without microphone permission: audio output only, always muted.
     private(set) var listenOnly = false
-    private var hasMicrophone: Bool { audioDevicesOption.microphone && !listenOnly }
+    var hasMicrophone: Bool { audioDevicesOption.microphone && !listenOnly }
     private(set) var isLocalVideoOn = false
     private(set) var cameraSendAvailable = true
     private(set) var isPlaybackMuted = false
@@ -187,7 +190,6 @@ final class MeetingModel: NSObject {
         self.joinResponse = joinResponse
         configuration = JoinRequestService.sessionConfiguration(from: joinResponse)
         audioVideoConfig = JoinRequestService.audioVideoConfiguration(values: config.snapshot, configuration: configuration)
-        audioDevicesOption = AudioDevicesOption(config.snapshot)
         callKitOption = JoinRequestService.callKitOption(config.string(.callKit))
         logger = ConsoleLogger(name: "MeetingModel", level: JoinRequestService.logLevel(config.string(.logLevel)))
         // Log uploads follow the developer "Server URL" override too.
@@ -309,10 +311,11 @@ final class MeetingModel: NSObject {
     /// The SDK refuses to start with microphone input when record permission is missing, so without
     /// it the meeting is joined listen-only (output only, no permission needed).
     private func startConfiguration() -> AudioVideoConfiguration {
+        if joinedAudioDevices == nil { joinedAudioDevices = AudioDevicesOption(config.snapshot) }
         listenOnly = audioDevicesOption.microphone && Permissions.micStatus != .granted
-        guard listenOnly else { return audioVideoConfig }
-        logger.info(msg: "[DEMO] No microphone permission: joining listen-only")
-        return AudioVideoConfiguration(audioMode: audioVideoConfig.audioMode, audioDeviceCapabilities: .outputOnly,
+        if listenOnly { logger.info(msg: "[DEMO] No microphone permission: joining listen-only") }
+        let devices = listenOnly ? .outputOnly : JoinRequestService.audioDeviceCapabilities(audioDevicesOption)
+        return AudioVideoConfiguration(audioMode: audioVideoConfig.audioMode, audioDeviceCapabilities: devices,
                                        callKitEnabled: audioVideoConfig.callKitEnabled,
                                        enableAudioRedundancy: audioVideoConfig.enableAudioRedundancy,
                                        videoMaxResolution: audioVideoConfig.videoMaxResolution,
@@ -422,9 +425,16 @@ final class MeetingModel: NSObject {
     // MARK: Mute
 
     func toggleMute() {
-        // A demoted replica attendee, or a meeting without a microphone, stays muted (the dock disables Mute;
-        // keyboard shortcuts come here).
-        guard !replicaDemoted, audioDevicesOption.microphone else { return }
+        // A demoted replica attendee stays muted (the dock disables Mute; keyboard shortcuts come here).
+        guard !replicaDemoted else { return }
+        if !audioDevicesOption.microphone {
+            toast(Str.joinedWithoutAudioInput(audioDevicesOption.label), ms: 8000,
+                  actions: [ToastCenter.Action(title: Str.openDemoSettings) { [weak self] in
+                      guard let self = self else { return }
+                      MeetingModule.shared().presentSettings(from: MeetingModule.shared().root, tab: .audio, meeting: self)
+                  }])
+            return
+        }
         if listenOnly {
             toast(Str.listenOnly, ms: 6000, actions: [ToastCenter.Action(title: Str.openSettings) { Permissions.openAppSettings() }])
             return
