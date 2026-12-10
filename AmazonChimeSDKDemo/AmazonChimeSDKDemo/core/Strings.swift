@@ -144,7 +144,7 @@ enum Str {
     static let audioOptions = "Audio options"
     static let cameraOptions = "Camera options"
     static let videoConfiguration = "Video configuration"
-    static let videoMaxBitrate = "Maximum bitrate (kbps)"
+    static let videoMaxBitrate = "Local video max bitrate (kbps)"
     static let videoMaxBitrateDefault = "SDK default"
     static func videoMaxBitrateValue(_ kbps: UInt32) -> String { "Up to \(kbps) kbps" }
     static let apply = "Apply"
