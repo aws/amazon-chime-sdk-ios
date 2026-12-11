@@ -16,6 +16,8 @@ class InAppScreenCaptureModel {
     let logger = ConsoleLogger(name: "InAppScreenCaptureModel")
     let contentShareController: ContentShareController
     var isSharingHandler: ((Bool) -> Void)?
+    /// The meeting refused or ended the share; called after `isSharing` turned false.
+    var stoppedHandler: ((ContentShareStop) -> Void)?
 
     /// The current share's capture source.
     private(set) var inAppScreenCaptureSource: InAppScreenCaptureSource?
@@ -24,6 +26,7 @@ class InAppScreenCaptureModel {
     private var startWhenStopped = false
     /// Between `startContentShare` and its `contentShareDidStop`.
     private var contentShareRunning = false
+    private var contentShare = ContentShareTracker()
     private var stopFallback: DispatchWorkItem?
 
     var isSharing = false {
@@ -118,6 +121,7 @@ extension InAppScreenCaptureModel: CaptureSourceObserver {
         let contentShareSource = ContentShareSource()
         contentShareSource.videoSource = source
         contentShareRunning = true
+        contentShare = ContentShareTracker()
         contentShareController.startContentShare(source: contentShareSource)
     }
 
@@ -135,6 +139,7 @@ extension InAppScreenCaptureModel: CaptureSourceObserver {
 extension InAppScreenCaptureModel: ContentShareObserver {
     func contentShareDidStart() {
         logger.info(msg: "InAppScreenCaptureSource: contentShareDidStart")
+        contentShare.didStart()
     }
 
     func contentShareDidStop(status: ContentShareStatus) {
@@ -145,7 +150,9 @@ extension InAppScreenCaptureModel: ContentShareObserver {
             finishStopping()
         } else if wasRunning {
             // Stopped from outside (refused, failed, replaced): stop the capture too.
+            let stop = contentShare.stopReason
             isSharing = false
+            stoppedHandler?(stop)
         }
     }
 }

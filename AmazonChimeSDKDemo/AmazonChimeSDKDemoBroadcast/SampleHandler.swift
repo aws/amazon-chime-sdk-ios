@@ -21,6 +21,7 @@ class SampleHandler: RPBroadcastSampleHandler {
     let appGroupUserDefaults = UserDefaults(suiteName: appGroupId)
     var currentMeetingSession: MeetingSession?
     var userDefaultsObserver: NSKeyValueObservation?
+    var contentShare = ContentShareTracker()
 
     lazy var replayKitSource: ReplayKitSource = { return ReplayKitSource(logger: logger) }()
 
@@ -38,12 +39,14 @@ class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         currentMeetingSession = DefaultMeetingSession(configuration: config, logger: logger)
+        currentMeetingSession?.audioVideo.addContentShareObserver(observer: self)
         currentMeetingSession?.audioVideo.startContentShare(source: contentShareSource)
 
         // If the meetingId is changed from the demo app, we need to observe the meetingId and stop broadcast
         userDefaultsObserver = appGroupUserDefaults?.observe(\.demoMeetingId,
                                                  options: [.new, .old]) { [weak self] (_, _) in
             guard let strongSelf = self else { return }
+            strongSelf.contentShare.requestStop()
             strongSelf.finishBroadcastWithError(NSError(domain: "AmazonChimeSDKDemoBroadcast", code: 1))
         }
     }
@@ -58,6 +61,7 @@ class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastFinished() {
         // User has requested to finish the broadcast.
+        contentShare.requestStop()
         replayKitSource.stop()
         currentMeetingSession?.audioVideo.stopContentShare()
         userDefaultsObserver?.invalidate()
@@ -88,6 +92,23 @@ class SampleHandler: RPBroadcastSampleHandler {
                                                urlRewriter: URLRewriterUtils.defaultUrlRewriter)
         }
         return nil
+    }
+}
+
+extension SampleHandler: ContentShareObserver {
+    func contentShareDidStart() {
+        logger.info(msg: "Content share started")
+        contentShare.didStart()
+    }
+
+    func contentShareDidStop(status: ContentShareStatus) {
+        let stop = contentShare.stopReason
+        logger.info(msg: "Content share stopped: \(status.statusCode.description), \(stop)")
+        guard let message = stop.message else { return }
+        replayKitSource.stop()
+        userDefaultsObserver?.invalidate()
+        finishBroadcastWithError(NSError(domain: "AmazonChimeSDKDemoBroadcast", code: 2,
+                                         userInfo: [NSLocalizedDescriptionKey: message]))
     }
 }
 

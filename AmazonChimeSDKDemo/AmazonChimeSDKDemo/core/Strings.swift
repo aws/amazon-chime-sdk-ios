@@ -324,6 +324,7 @@ enum Str {
     }
     static func shareReplaced(_ name: String) -> String { "\(name) started sharing, so your share stopped." }
     static let contentShareRefused = "Sharing could not start: the meeting already has as many content shares as it allows."
+    static let contentShareEnded = "Your share stopped."
     static let settingsReset = "Settings are back to their defaults."
     static let undo = "Undo"
     static let promoted = "Promoted to the primary meeting."

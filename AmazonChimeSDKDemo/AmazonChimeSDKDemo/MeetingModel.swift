@@ -906,6 +906,10 @@ final class MeetingModel: NSObject {
         audioVideo.addEventAnalyticsObserver(observer: self)
         audioVideo.addRealtimeTranscriptEventObserver?(observer: self)
         audioVideo.addContentShareObserver(observer: self)
+        screenShareModel.inAppCaptureModel.stoppedHandler = { [weak self] stop in
+            if let message = stop.message { self?.toast(message) }
+            self?.onEvent?(.share)
+        }
     }
 
     private var observersRemoved = false
@@ -1428,9 +1432,6 @@ extension MeetingModel: ContentShareObserver {
 
     func contentShareDidStop(status: ContentShareStatus) {
         logger.info(msg: "[DEMO] contentShareDidStop \(status.statusCode.description)")
-        if status.statusCode != .ok {
-            toast(Str.contentShareRefused)
-        }
         onEvent?(.share)
     }
 }
