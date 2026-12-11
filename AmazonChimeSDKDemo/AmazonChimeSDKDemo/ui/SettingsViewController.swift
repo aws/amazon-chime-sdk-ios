@@ -34,6 +34,7 @@ final class SettingsViewController: UIViewController {
     private let micProblem = ProblemLine()
     private var levelRunning = false
     private var previewAttached = false
+    private var previewCamera = PreviewCamera()
     private let backgroundImages = MeetingModule.shared().backgroundImages
     private var thumbnails: [String: UIImage] = [:]
 
@@ -296,6 +297,7 @@ final class SettingsViewController: UIViewController {
         pickers?.stop()
         levelRunning = false
         detachPreview()
+        updatePreviewCamera(showing: false)
     }
 
     /// The device page's pickers and a camera preview; built once and re-added on every render.
@@ -382,7 +384,8 @@ final class SettingsViewController: UIViewController {
         return stack
     }
 
-    /// The level runs while the Audio tab shows; the preview while the Video tab shows and the camera is on.
+    /// The level runs while the Audio tab shows; the preview while the Video tab shows, with the camera
+    /// started for it when your video is off.
     private func updateDeviceTools() {
         guard let model = devicesModel, let pickers = pickers else { return }
         pickers.refresh()
@@ -394,7 +397,9 @@ final class SettingsViewController: UIViewController {
             levelRunning = false
             pickers.level.stop()
         }
-        let showPreview = currentGroup == .video && model.videoModel.isCameraRunning
+        let wantsPreview = currentGroup == .video && !model.videoDisabled
+        updatePreviewCamera(showing: wantsPreview)
+        let showPreview = wantsPreview && model.videoModel.isCameraRunning
         cameraOffLabel.isHidden = showPreview
         cameraPreview.isHidden = !showPreview
         if showPreview && !previewAttached {
@@ -409,6 +414,21 @@ final class SettingsViewController: UIViewController {
         guard previewAttached else { return }
         previewAttached = false
         devicesModel?.videoModel.attachPreview(nil)
+    }
+
+    private func updatePreviewCamera(showing: Bool) {
+        guard let video = devicesModel?.videoModel else { return }
+        switch previewCamera.update(showing: showing, cameraRunning: video.isCameraRunning, sending: video.isSending) {
+        case .start:
+            video.startCamera { [weak self] _ in
+                guard let self = self, self.previewCamera.startedCamera else { return }
+                self.updateDeviceTools()
+            }
+        case .stop:
+            video.stopCamera()
+        case .none:
+            break
+        }
     }
 
     /// The background colour presets, shared with the other demo apps.
