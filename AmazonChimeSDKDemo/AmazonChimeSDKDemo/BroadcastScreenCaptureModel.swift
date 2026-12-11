@@ -8,6 +8,7 @@
 
 import AmazonChimeSDK
 import Foundation
+import UIKit
 
 class BroadcastScreenCaptureModel {
     let meetingSessionConfig: MeetingSessionConfiguration
@@ -16,8 +17,13 @@ class BroadcastScreenCaptureModel {
     let userDefaultsKeyExternalMeetingId = "demoExternalMeetingId"
     let userDefaultsKeyCredentials = "demoMeetingCredentials"
     let userDefaultsKeyUrls = "demoMeetingUrls"
+    let userDefaultsKeyBroadcastActive = "demoBroadcastActive"
+    let userDefaultsKeyOwnContentReport = "demoOwnContentReport"
     let logger = ConsoleLogger(name: "BroadcastScreenCaptureModel")
-    var observer: NSKeyValueObservation?
+    /// The broadcast extension started or finished a broadcast.
+    var onActiveChange: (() -> Void)?
+    private var activeObserver: NSKeyValueObservation?
+    private var captureObserver: NSObjectProtocol?
 
     var isBlocked = true {
         willSet(newValue) {
@@ -34,6 +40,36 @@ class BroadcastScreenCaptureModel {
 
     init(meetingSessionConfig: MeetingSessionConfiguration) {
         self.meetingSessionConfig = meetingSessionConfig
+        appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
+        appGroupUserDefaults?.removeObject(forKey: userDefaultsKeyOwnContentReport)
+        activeObserver = appGroupUserDefaults?.observe(\.demoBroadcastActive, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.onActiveChange?() }
+        }
+        captureObserver = NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
+                                                                 object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            if !UIScreen.main.isCaptured {
+                self.appGroupUserDefaults?.set(false, forKey: self.userDefaultsKeyBroadcastActive)
+            }
+            self.onActiveChange?()
+        }
+    }
+
+    deinit {
+        activeObserver?.invalidate()
+        if let observer = captureObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    /// The broadcast extension is broadcasting this meeting, from its start until it finishes.
+    var isActive: Bool {
+        appGroupUserDefaults?.bool(forKey: userDefaultsKeyBroadcastActive) ?? false
+    }
+
+    /// Whether your content attendee is in the meeting, now; the broadcast extension reads it for its join check.
+    func reportOwnContent(present: Bool) {
+        appGroupUserDefaults?.set(ContentPresenceReport(present: present, at: Date()).stored, forKey: userDefaultsKeyOwnContentReport)
     }
 
     // Broadcast extension is retrieving data from shared App Group User Defaults
@@ -64,5 +100,11 @@ class BroadcastScreenCaptureModel {
         appGroupUserDefaults.removeObject(forKey: userDefaultsKeyExternalMeetingId)
         appGroupUserDefaults.removeObject(forKey: userDefaultsKeyCredentials)
         appGroupUserDefaults.removeObject(forKey: userDefaultsKeyUrls)
+    }
+}
+
+extension UserDefaults {
+    @objc dynamic var demoBroadcastActive: Bool {
+        return bool(forKey: "demoBroadcastActive")
     }
 }

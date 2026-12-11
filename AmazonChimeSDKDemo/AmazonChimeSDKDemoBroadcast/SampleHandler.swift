@@ -15,14 +15,15 @@ let userDefaultsKeyMeetingId = "demoMeetingId"
 let userDefaultsKeyExternalMeetingId = "demoExternalMeetingId"
 let userDefaultsKeyCredentials = "demoMeetingCredentials"
 let userDefaultsKeyUrls = "demoMeetingUrls"
-let userDefaultsKeyBroadcastMetrics = "demoMeetingBroadcastMetrics"
+let userDefaultsKeyBroadcastActive = "demoBroadcastActive"
+let userDefaultsKeyOwnContentReport = "demoOwnContentReport"
 
 class SampleHandler: RPBroadcastSampleHandler {
     let logger = ConsoleLogger(name: "SampleHandler")
     let appGroupUserDefaults = UserDefaults(suiteName: appGroupId)
     var currentMeetingSession: MeetingSession?
     var userDefaultsObserver: NSKeyValueObservation?
-    var cachedBroadcastMetrics: [String: Double] = [:]
+    var contentShare = ContentShareTracker()
 
     lazy var replayKitSource: ReplayKitSource = { return ReplayKitSource(logger: logger) }()
 
@@ -40,13 +41,16 @@ class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         currentMeetingSession = DefaultMeetingSession(configuration: config, logger: logger)
-        currentMeetingSession?.audioVideo.addMetricsObserver(observer: self)
+        currentMeetingSession?.audioVideo.addContentShareObserver(observer: self)
         currentMeetingSession?.audioVideo.startContentShare(source: contentShareSource)
+        appGroupUserDefaults?.set(true, forKey: userDefaultsKeyBroadcastActive)
 
         // If the meetingId is changed from the demo app, we need to observe the meetingId and stop broadcast
         userDefaultsObserver = appGroupUserDefaults?.observe(\.demoMeetingId,
                                                  options: [.new, .old]) { [weak self] (_, _) in
             guard let strongSelf = self else { return }
+            strongSelf.contentShare.requestStop()
+            strongSelf.appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
             strongSelf.finishBroadcastWithError(NSError(domain: "AmazonChimeSDKDemoBroadcast", code: 1))
         }
     }
@@ -61,11 +65,22 @@ class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastFinished() {
         // User has requested to finish the broadcast.
+        contentShare.requestStop()
         replayKitSource.stop()
         currentMeetingSession?.audioVideo.stopContentShare()
-        currentMeetingSession?.audioVideo.removeMetricsObserver(observer: self)
-        appGroupUserDefaults?.removeObject(forKey: userDefaultsKeyBroadcastMetrics)
         userDefaultsObserver?.invalidate()
+        appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
+    }
+
+    /// Ends the broadcast from here; iOS shows `message`.
+    private func endBroadcast(_ message: String) {
+        contentShare.requestStop()
+        replayKitSource.stop()
+        currentMeetingSession?.audioVideo.stopContentShare()
+        userDefaultsObserver?.invalidate()
+        appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
+        finishBroadcastWithError(NSError(domain: "AmazonChimeSDKDemoBroadcast", code: 2,
+                                         userInfo: [NSLocalizedDescriptionKey: message]))
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -96,20 +111,25 @@ class SampleHandler: RPBroadcastSampleHandler {
     }
 }
 
-// Since Broadcast Extension runs independently from Demo app, Metrics from Broadcasting does not
-// automatically flow into the app. So we are saving these metrics from Broadcast Extension into
-// shared App Groups User Defaults, observe and retrieve them in MetricsModel to display in demo app.
-extension SampleHandler: MetricsObserver {
-    func metricsDidReceive(metrics: [AnyHashable: Any]) {
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendBitrate.description]
-            = metrics[ObservableMetric.contentShareVideoSendBitrate] as? Double
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendPacketLossPercent.description]
-            = metrics[ObservableMetric.contentShareVideoSendPacketLossPercent] as? Double
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendFps.description]
-            = metrics[ObservableMetric.contentShareVideoSendFps] as? Double
-        cachedBroadcastMetrics[ObservableMetric.contentShareVideoSendRttMs.description]
-            = metrics[ObservableMetric.contentShareVideoSendRttMs] as? Double
-        appGroupUserDefaults?.setValue(cachedBroadcastMetrics, forKey: userDefaultsKeyBroadcastMetrics)
+extension SampleHandler: ContentShareObserver {
+    func contentShareDidStart() {
+        logger.info(msg: "Content share started")
+        contentShare.didStart()
+        DispatchQueue.main.asyncAfter(deadline: .now() + ContentShareLimit.joinTimeout) { [weak self] in
+            guard let self = self else { return }
+            let report = ContentPresenceReport(self.appGroupUserDefaults?.object(forKey: userDefaultsKeyOwnContentReport))
+            let absent = ContentPresenceReport.saysAbsent(report, now: Date())
+            guard self.contentShare.notLetIn(ownContentPresent: !absent) else { return }
+            self.logger.error(msg: "The content attendee did not join; ending the broadcast")
+            self.endBroadcast(Str.contentShareRefused)
+        }
+    }
+
+    func contentShareDidStop(status: ContentShareStatus) {
+        let stop = contentShare.stopReason
+        logger.info(msg: "Content share stopped: \(status.statusCode.description), \(stop)")
+        guard let message = stop.message else { return }
+        endBroadcast(message)
     }
 }
 

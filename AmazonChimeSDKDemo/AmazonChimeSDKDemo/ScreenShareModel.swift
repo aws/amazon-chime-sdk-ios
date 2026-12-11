@@ -12,19 +12,8 @@ import Foundation
 class ScreenShareModel: NSObject {
     let inAppCaptureModel: InAppScreenCaptureModel
     let broadcastCaptureModel: BroadcastScreenCaptureModel
-
-    var tileId: Int? {
-        didSet {
-            tileIdDidSetHandler?(tileId)
-        }
-    }
-
-    var isAvailable: Bool {
-        return tileId != nil
-    }
-
-    var tileIdDidSetHandler: ((Int?) -> Void)?
-    var viewUpdateHandler: ((Bool) -> Void)?
+    /// In-app sharing or the broadcast changed.
+    var onChange: (() -> Void)?
 
     init(meetingSessionConfig: MeetingSessionConfiguration,
          contentShareController: ContentShareController) {
@@ -37,7 +26,9 @@ class ScreenShareModel: NSObject {
             } else {
                 self?.broadcastCaptureModel.isBlocked = false
             }
+            self?.onChange?()
         }
+        broadcastCaptureModel.onActiveChange = { [weak self] in self?.onChange?() }
     }
 
     func stopLocalSharing() {

@@ -12,252 +12,347 @@ import UIKit
 
 let incomingCallKitDelayInSeconds = 10.0
 
-class MeetingModule {
+/// App flow: one window, one screen at a time.
+/// Join -> (permission cards) -> Device check -> Meeting -> Left, plus the two failure screens.
+final class MeetingModule {
     private static var sharedInstance: MeetingModule?
-    private(set) var activeMeeting: MeetingModel?
-    private let meetingPresenter = MeetingPresenter()
-    private var meetings: [UUID: MeetingModel] = [:]
     private let logger = ConsoleLogger(name: "MeetingModule")
-    
-    // These need to be cached in case of primary meeting joins in the future
-    var cachedOverriddenEndpoint = ""
-    var cachedPrimaryExternalMeetingId = ""
+
+    let config = DemoConfig(store: UserDefaults.standard)
+    let backgroundImages = BackgroundImageStore(directory: BackgroundImageStore.appDirectory)
+    let root = RootViewController()
+    private(set) var activeMeeting: MeetingModel?
+    private var meetings: [UUID: MeetingModel] = [:]
+    /// What Rejoin needs from the meeting just left.
+    private var lastLeft: (title: String, selfName: String, chimeMeetingId: String, joinResponse: JoinMeetingResponse,
+                           wasMuted: Bool, wasVideoOn: Bool)?
+    private var configToken: UUID?
 
     static func shared() -> MeetingModule {
         if sharedInstance == nil {
             sharedInstance = MeetingModule()
-
-            // This is to initialize CallKit properly before requesting first outgoing/incoming call
+            // Initialize CallKit before the first outgoing / incoming call.
             _ = CallKitManager.shared()
         }
         return sharedInstance!
     }
 
-    func prepareMeeting(meetingId: String,
-                        selfName: String,
-                        audioMode: AudioMode,
-                        audioDeviceCapabilities: AudioDeviceCapabilities,
-                        callKitOption: CallKitOption,
-                        enableAudioRedundancy: Bool,
-                        reconnectTimeoutMs: Int,
-                        overriddenEndpoint: String,
-                        primaryExternalMeetingId: String,
-                        completion: @escaping (Bool) -> Void) {
-        requestRecordPermission(audioDeviceCapabilities: audioDeviceCapabilities) { success in
-            guard success else {
-                completion(false)
+    private init() {
+        config.set(.backgroundImage, text: backgroundImages.selection(config.string(.backgroundImage)))
+        configToken = config.addListener { [weak self] key in
+            if key == .theme { self?.applyTheme() }
+        }
+    }
+
+    var api: DemoApi { DemoApi(serverUrlOverride: config.string(.serverUrl)) }
+
+    // MARK: Window
+
+    /// The app window: sheets and dialogs are presented over it, so the theme goes on the window itself.
+    private weak var appWindow: UIWindow?
+
+    func install(in window: UIWindow) {
+        appWindow = window
+        window.rootViewController = root
+        window.backgroundColor = Palette.bg
+        applyTheme()
+        showJoin()
+    }
+
+    func applyTheme() {
+        let style: UIUserInterfaceStyle
+        switch config.string(.theme) {
+        case "dark": style = .dark
+        case "light": style = .light
+        default: style = .unspecified
+        }
+        appWindow?.overrideUserInterfaceStyle = style
+        root.overrideUserInterfaceStyle = style
+        ToastCenter.shared.setInterfaceStyle(style)
+    }
+
+    // MARK: Join
+
+    func showJoin(focusName: Bool = false) {
+        let join = JoinViewController(config: config)
+        join.focusName = focusName
+        join.onContinue = { [weak self, weak join] meeting, name, region in
+            self?.continueFromJoin(meeting: meeting, name: name, region: region) { join?.setBusy(false) }
+        }
+        root.show(join)
+    }
+
+    /// `chimesdkdemo://join?m=...&region=...&name=...&<option params>` prefills the join screen.
+    func handle(url: URL) -> Bool {
+        guard url.scheme == "chimesdkdemo" else { return false }
+        logger.info(msg: "[DEMO] Deep link \(url.absoluteString)")
+        if activeMeeting != nil && root.current is MeetingViewController {
+            ToastCenter.shared.show(Str.leaveToOpenLink, durationMs: 4000)
+            return true
+        }
+        // A meeting that has not started yet (device check, permission prompt) is abandoned for the new link.
+        if let pending = activeMeeting { discard(pending) }
+        config.apply(queryItems: DemoConfig.queryItems(of: url))
+        applyTheme()
+        showJoin(focusName: true)
+        return true
+    }
+
+    private func continueFromJoin(meeting: String, name: String, region: String, done: @escaping () -> Void) {
+        config.meeting = meeting
+        config.region = region
+        config.rememberName(name)
+        let request = JoinRequest.from(config: config.snapshot, meeting: meeting, name: name, region: region)
+        let api = self.api
+        api.join(request) { [weak self] result in
+            guard let self = self else { return }
+            done()
+            switch result {
+            case let .failure(error):
+                self.logger.error(msg: "[DEMO] Join request failed: \(error.message)")
+                self.showFailed(title: Str.couldNotJoin, body: nil, error: error.message)
+            case let .success(response):
+                let model = MeetingModel(meetingTitle: meeting, selfName: name, config: self.config, api: api,
+                                         joinResponse: response)
+                if !self.isKnownRegion(response.joinInfo.meeting.meeting.mediaRegion) {
+                    self.logger.info(msg: "[DEMO] Media region \(response.joinInfo.meeting.meeting.mediaRegion)")
+                }
+                self.config.region = response.joinInfo.meeting.meeting.mediaRegion
+                self.meetings[model.uuid] = model
+                self.afterAuthenticate(model)
+            }
+        }
+    }
+
+    private func isKnownRegion(_ code: String) -> Bool { DemoRegions.isKnown(code) }
+
+    private func afterAuthenticate(_ model: MeetingModel) {
+        switch model.callKitOption {
+        case .incoming, .outgoing:
+            startCallKit(model, muted: config.bool(.joinMuted),
+                         cameraOn: config.bool(.cameraOnAtJoin) && Permissions.cameraStatus == .authorized)
+        case .disabled:
+            activeMeeting = model
+            let microphone = model.audioDevicesOption.microphone
+            if Permissions.needsPrompt(microphone: microphone) {
+                root.show(PermissionViewController(mode: .ask) { [weak self] in self?.afterPermissions(model) })
+                Permissions.requestBoth(microphone: microphone) { [weak self] in self?.afterPermissions(model) }
+            } else {
+                afterPermissions(model)
+            }
+        }
+    }
+
+    private var permissionHandled = Set<UUID>()
+
+    private func afterPermissions(_ model: MeetingModel) {
+        guard activeMeeting === model, !(root.current is DeviceCheckViewController) else { return }
+        let microphone = model.audioDevicesOption.microphone
+        if Permissions.needsPrompt(microphone: microphone) { return } // still waiting for the system prompts
+        if microphone && Permissions.micDenied && Permissions.cameraDenied && !permissionHandled.contains(model.uuid) {
+            permissionHandled.insert(model.uuid)
+            root.show(PermissionViewController(mode: .blocked) { [weak self] in self?.showDeviceCheck(model) })
+            return
+        }
+        showDeviceCheck(model)
+    }
+
+    private func showDeviceCheck(_ model: MeetingModel) {
+        // This also discovers Bluetooth routes for the speaker list.
+        configureAudioSession()
+        let page = DeviceCheckViewController(model: model, config: config)
+        page.onBack = { [weak self] in
+            self?.discard(model)
+            self?.showJoin(focusName: true)
+        }
+        page.onJoin = { [weak self] muted, cameraOn in
+            self?.enterMeeting(model, muted: muted, cameraOn: cameraOn)
+        }
+        root.show(page)
+    }
+
+    private func enterMeeting(_ model: MeetingModel, muted: Bool, cameraOn: Bool) {
+        activeMeeting = model
+        let meetingScreen = MeetingViewController(model: model)
+        model.onEnded = { [weak self, weak model] reason in
+            guard let self = self, let model = model else { return }
+            self.meetingEnded(model, reason: reason)
+        }
+        root.show(meetingScreen)
+        model.start(muted: muted, cameraOn: cameraOn)
+    }
+
+    private func startCallKit(_ model: MeetingModel, muted: Bool, cameraOn: Bool) {
+        guard let call = model.call else {
+            showFailed(title: Str.couldNotJoin, body: nil, error: Str.callKitUnavailable)
+            return
+        }
+        model.prepareCallKitStart(muted: muted, cameraOn: cameraOn)
+        model.onEnded = { [weak self, weak model] reason in
+            guard let self = self, let model = model else { return }
+            self.meetingEnded(model, reason: reason)
+        }
+        // The call starts audio at once, so the microphone prompt is answered first.
+        let requestMic: (@escaping (Bool) -> Void) -> Void =
+            model.audioDevicesOption.microphone ? Permissions.requestMic : { $0(false) }
+        requestMic { _ in
+            switch model.callKitOption {
+            case .incoming:
+                let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
+                ToastCenter.shared.show(Str.callKitIncomingSoon, durationMs: 5000)
+                DispatchQueue.main.asyncAfter(deadline: .now() + incomingCallKitDelayInSeconds) {
+                    CallKitManager.shared().reportNewIncomingCall(with: call)
+                    UIApplication.shared.endBackgroundTask(task)
+                }
+            default:
+                CallKitManager.shared().startOutgoingCall(with: call)
+            }
+        }
+    }
+
+    private func meetingEnded(_ model: MeetingModel, reason: LeaveReason) {
+        meetings[model.uuid] = nil
+        permissionHandled.remove(model.uuid)
+        if activeMeeting === model { activeMeeting = nil }
+        if case let .failedToJoin(message) = reason {
+            showFailed(title: Str.unableToJoin, body: Str.unableToJoinBody, error: message)
+            return
+        }
+        lastLeft = (model.meetingTitle, model.selfName, model.chimeMeetingId, model.joinResponse,
+                    model.isMuted, model.isLocalVideoOn)
+        showLeft(reason: reason, meeting: model.meetingTitle)
+    }
+
+    private func discard(_ model: MeetingModel) {
+        model.videoModel.teardown()
+        meetings[model.uuid] = nil
+        permissionHandled.remove(model.uuid)
+        if activeMeeting === model { activeMeeting = nil }
+    }
+
+    // MARK: End screens
+
+    func showFailed(title: String, body: String?, error: String) {
+        let screen = StatusCardViewController(title: title, meeting: config.meeting, body: body,
+                                              error: body == nil ? error : Str.errorLabel(error))
+        screen.addButton(Str.backToJoin, style: .primary) { [weak self] in
+            self?.config.meeting = ""
+            self?.showJoin()
+        }
+        root.show(screen)
+    }
+
+    func showLeft(reason: LeaveReason, meeting: String) {
+        let screen = StatusCardViewController(title: reason.title, meeting: meeting, body: nil, error: nil)
+        screen.titleIdentifier = "textLeftTitle"
+        screen.addButton(Str.backToStart, style: .ghost) { [weak self] in self?.showJoin(focusName: true) }
+        if reason.canRejoin {
+            screen.addButton(Str.rejoin, style: .primary) { [weak self, weak screen] in
+                guard let screen = screen else { return }
+                self?.rejoin(from: screen)
+            }
+        }
+        root.show(screen)
+    }
+
+    /// Looks the meeting up first; gone -> "The meeting has ended"; else rejoins in place, reusing the
+    /// attendee when the meeting ID is unchanged, skipping the device page and restoring mute and camera.
+    /// A failed lookup keeps this screen so Rejoin can be tried again.
+    private func rejoin(from screen: StatusCardViewController) {
+        guard let last = lastLeft else { return }
+        screen.setButtonsEnabled(false)
+        let api = self.api
+        api.lookup(last.title) { [weak self] lookup in
+            guard let self = self else { return }
+            guard let lookup = lookup else {
+                screen.setButtonsEnabled(true)
+                ToastCenter.shared.show(Str.demoServerUnreachable)
                 return
             }
-            self.cachedOverriddenEndpoint = overriddenEndpoint
-            self.cachedPrimaryExternalMeetingId = primaryExternalMeetingId
-            JoinRequestService.postJoinRequest(meetingId: meetingId,
-                                               name: selfName,
-                                               overriddenEndpoint: overriddenEndpoint,
-                                               primaryExternalMeetingId: primaryExternalMeetingId) { joinMeetingResponse in
-                guard let joinMeetingResponse = joinMeetingResponse else {
-                    DispatchQueue.main.async {
-                        completion(false)
-                    }
-                    return
-                }
-                let meetingResp = JoinRequestService.getCreateMeetingResponse(from: joinMeetingResponse)
-                let attendeeResp = JoinRequestService.getCreateAttendeeResponse(from: joinMeetingResponse)
-                let meetingSessionConfiguration = MeetingSessionConfiguration(createMeetingResponse: meetingResp,
-                                                   createAttendeeResponse: attendeeResp,
-                                                   urlRewriter: self.urlRewriter)
-                
-                let audioVideoConfig: AudioVideoConfiguration
-                if (meetingSessionConfiguration.meetingFeatures.videoMaxResolution == VideoResolution.videoDisabled
-                    || meetingSessionConfiguration.meetingFeatures.videoMaxResolution == VideoResolution.videoResolutionHD
-                    || meetingSessionConfiguration.meetingFeatures.videoMaxResolution == VideoResolution.videoResolutionFHD
-                ) {
-                    audioVideoConfig = AudioVideoConfiguration(audioMode: audioMode,
-                                                               audioDeviceCapabilities: audioDeviceCapabilities,
-                                                               callKitEnabled: callKitOption != .disabled,
-                                                               enableAudioRedundancy: enableAudioRedundancy,
-                                                               videoMaxResolution: meetingSessionConfiguration.meetingFeatures.videoMaxResolution,
-                                                               reconnectTimeoutMs: reconnectTimeoutMs)
+            guard lookup.exists else {
+                self.showLeft(reason: .ended, meeting: last.title)
+                return
+            }
+            let rejoinWith: (JoinMeetingResponse) -> Void = { response in
+                let model = MeetingModel(meetingTitle: last.title, selfName: last.selfName, config: self.config,
+                                         api: api, joinResponse: response)
+                self.meetings[model.uuid] = model
+                if model.call != nil {
+                    self.startCallKit(model, muted: last.wasMuted, cameraOn: last.wasVideoOn)
                 } else {
-                    audioVideoConfig = AudioVideoConfiguration(audioMode: audioMode,
-                                                               audioDeviceCapabilities: audioDeviceCapabilities,
-                                                               callKitEnabled: callKitOption != .disabled,
-                                                               enableAudioRedundancy: enableAudioRedundancy,
-                                                               videoMaxResolution: AudioVideoConfiguration.defaultVideoMaxResolution,
-                                                               reconnectTimeoutMs: reconnectTimeoutMs)
+                    self.enterMeeting(model, muted: last.wasMuted, cameraOn: last.wasVideoOn)
                 }
-                
-                let meetingModel = MeetingModel(meetingSessionConfig: meetingSessionConfiguration,
-                                                meetingId: meetingId,
-                                                primaryMeetingId: meetingSessionConfiguration.primaryMeetingId ?? "",
-                                                primaryExternalMeetingId: joinMeetingResponse.joinInfo.primaryExternalMeetingId ?? "",
-                                                selfName: selfName,
-                                                audioVideoConfig: audioVideoConfig,
-                                                callKitOption: callKitOption,
-                                                meetingEndpointUrl: overriddenEndpoint)
-                self.meetings[meetingModel.uuid] = meetingModel
-
-                switch callKitOption {
-                case .incoming:
-                    guard let call = meetingModel.call else {
-                        completion(false)
-                        return
-                    }
-                    let backgroundTaskIdentifier = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + incomingCallKitDelayInSeconds) {
-                        CallKitManager.shared().reportNewIncomingCall(with: call)
-                        UIApplication.shared.endBackgroundTask(backgroundTaskIdentifier)
-                    }
-                case .outgoing:
-                    guard let call = meetingModel.call else {
-                        completion(false)
-                        return
-                    }
-                    CallKitManager.shared().startOutgoingCall(with: call)
-                case .disabled:
-                    DispatchQueue.main.async { [weak self] in
-                        self?.selectDevice(meetingModel, completion: completion)
-                    }
+            }
+            if lookup.meetingId == last.chimeMeetingId {
+                rejoinWith(last.joinResponse)
+                return
+            }
+            let request = JoinRequest.from(config: self.config.snapshot, meeting: last.title, name: last.selfName,
+                                           region: lookup.mediaRegion ?? self.config.region)
+            api.join(request) { result in
+                switch result {
+                case let .success(response):
+                    rejoinWith(response)
+                case let .failure(error):
+                    screen.setButtonsEnabled(true)
+                    ToastCenter.shared.show(Str.failed(Str.contextRejoin, error.message))
                 }
-                completion(true)
             }
         }
     }
-    
-    func urlRewriter(url: String) -> String {
-        // changing url
-        // return url.replacingOccurrences(of: "example.com", with: "my.example.com")
-        return url
+
+    // MARK: Settings
+
+    /// `devices`: the meeting whose microphone, speaker and camera Settings shows (the device page passes
+    /// its meeting before join; in the meeting it is `meeting`).
+    func presentSettings(from presenter: UIViewController, tab: OptionGroup = .general, meeting: MeetingModel? = nil,
+                         devices: MeetingModel? = nil) {
+        let settings = SettingsViewController(config: config, meeting: meeting, devices: devices ?? meeting, initialTab: tab)
+        presenter.topmostPresented().present(settings, animated: true)
     }
 
-    func selectDevice(_ meeting: MeetingModel, completion: @escaping (Bool) -> Void) {
-        // This is needed to discover bluetooth devices
-        configureAudioSession()
-        self.meetingPresenter.showDeviceSelectionView(meetingModel: meeting) { success in
-            if success {
-                self.activeMeeting = meeting
-            }
-            completion(success)
-        }
-    }
+    // MARK: CallKit (CallKitManager calls these)
 
-    func deviceSelected(_ deviceSelectionModel: DeviceSelectionModel) {
-        guard let activeMeeting = activeMeeting else {
-            return
-        }
-        activeMeeting.deviceSelectionModel = deviceSelectionModel
-        meetingPresenter.dismissActiveMeetingView {
-            self.meetingPresenter.showMeetingView(meetingModel: activeMeeting) { _ in }
-        }
-    }
-    
-    func liveTranscriptionOptionsSelected(_ meetingModel: MeetingModel) {
-        guard let activeMeeting = activeMeeting else {
-            return
-        }
-        self.meetingPresenter.showLiveTranscriptionView(meetingModel: activeMeeting) { _ in }
-    }
-    
-    func dismissTranscription(_ liveTranscriptionVC: LiveTranscriptionOptionsViewController) {
-        self.meetingPresenter.dismissLiveTranscriptionView(liveTranscriptionVC) { _ in }
+    func getMeeting(with uuid: UUID) -> MeetingModel? {
+        meetings[uuid]
     }
 
     func joinMeeting(_ meeting: MeetingModel, completion: @escaping (Bool) -> Void) {
-        endActiveMeeting {
-            self.meetingPresenter.showMeetingView(meetingModel: meeting) { success in
-                if success {
-                    self.activeMeeting = meeting
-                }
-                completion(success)
-            }
+        activeMeeting = meeting
+        meeting.onEnded = { [weak self, weak meeting] reason in
+            guard let self = self, let meeting = meeting else { return }
+            self.meetingEnded(meeting, reason: reason)
         }
-    }
-
-    func getMeeting(with uuid: UUID) -> MeetingModel? {
-        return meetings[uuid]
+        root.show(MeetingViewController(model: meeting))
+        completion(true)
     }
 
     func endActiveMeeting(completion: @escaping () -> Void) {
-        if let activeMeeting = activeMeeting {
-            activeMeeting.endMeeting()
-            meetingPresenter.dismissActiveMeetingView {
-                self.meetings[activeMeeting.uuid] = nil
-                self.activeMeeting = nil
-                completion()
-            }
-        } else {
-            completion()
+        activeMeeting?.leave()
+        completion()
+    }
+
+    /// The app is being terminated: stops every meeting, waits up to 2 s for the SDK to report the stop so the
+    /// others see you leave at once, and ends the CallKit calls.
+    func leaveBeforeTermination() {
+        let models = Array(meetings.values)
+        models.forEach { $0.stopNow() }
+        _ = RunLoop.main.run(until: { models.allSatisfy { $0.hasEnded } }, timeout: 2)
+        for call in models.compactMap({ $0.call }) {
+            CallKitManager.shared().reportCallEndedFromRemote(with: call, reason: .remoteEnded)
         }
     }
 
-    func dismissMeeting(_ meeting: MeetingModel) {
-        if let activeMeeting = activeMeeting, meeting.uuid == activeMeeting.uuid {
-            meetingPresenter.dismissActiveMeetingView(completion: {})
-            meetings[meeting.uuid] = nil
-            self.activeMeeting = nil
-        } else {
-            meetings[meeting.uuid] = nil
-        }
-    }
-
-    func requestRecordPermission(audioDeviceCapabilities: AudioDeviceCapabilities, completion: @escaping (Bool) -> Void) {
-        if audioDeviceCapabilities == .none || audioDeviceCapabilities == .outputOnly {
-            completion(true)
-            return
-        }
-        let audioSession = AVAudioSession.sharedInstance()
-        switch audioSession.recordPermission {
-        case .denied:
-            logger.error(msg: "User did not grant audio permission, it should redirect to Settings")
-            completion(false)
-        case .undetermined:
-            audioSession.requestRecordPermission { granted in
-                if granted {
-                    completion(true)
-                } else {
-                    self.logger.error(msg: "User did not grant audio permission")
-                    completion(false)
-                }
-            }
-        case .granted:
-            completion(true)
-        @unknown default:
-            logger.error(msg: "Audio session record permission unknown case detected")
-            completion(false)
-        }
-    }
-
-    func requestVideoPermission(completion: @escaping (Bool) -> Void) {
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .denied, .restricted:
-            logger.error(msg: "User did not grant video permission, it should redirect to Settings")
-            completion(false)
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { authorized in
-                if authorized {
-                    completion(true)
-                } else {
-                    self.logger.error(msg: "User did not grant video permission")
-                    completion(false)
-                }
-            }
-        case .authorized:
-            completion(true)
-        @unknown default:
-            logger.error(msg: "AVCaptureDevice authorizationStatus unknown case detected")
-            completion(false)
-        }
-    }
+    // MARK: Audio session
 
     func configureAudioSession() {
         let audioSession = AVAudioSession.sharedInstance()
         do {
             if audioSession.category != .playAndRecord {
                 #if compiler(>=6.2)
-                try audioSession.setCategory(AVAudioSession.Category.playAndRecord,
-                                             options: .allowBluetoothHFP)
+                try audioSession.setCategory(AVAudioSession.Category.playAndRecord, options: .allowBluetoothHFP)
                 #else
-                try audioSession.setCategory(AVAudioSession.Category.playAndRecord,
-                                             options: .allowBluetooth)
+                try audioSession.setCategory(AVAudioSession.Category.playAndRecord, options: .allowBluetooth)
                 #endif
                 try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
             }
@@ -267,5 +362,43 @@ class MeetingModule {
         } catch {
             logger.error(msg: "Error configuring AVAudioSession: \(error.localizedDescription)")
         }
+    }
+}
+
+/// Holds the current screen; swaps screens with a short cross-fade.
+final class RootViewController: UIViewController {
+    private(set) var current: UIViewController?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Palette.bg
+    }
+
+    override var childForStatusBarStyle: UIViewController? { current }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { current }
+
+    func show(_ controller: UIViewController) {
+        let old = current
+        // A sheet or dialog over the old screen goes with it.
+        if presentedViewController != nil {
+            dismiss(animated: false)
+        }
+        addChild(controller)
+        controller.view.frame = view.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        controller.view.alpha = 0
+        view.addSubview(controller.view)
+        controller.didMove(toParent: self)
+        current = controller
+        old?.willMove(toParent: nil)
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2, animations: {
+            controller.view.alpha = 1
+            old?.view.alpha = 0
+        }, completion: { _ in
+            old?.view.removeFromSuperview()
+            old?.removeFromParent()
+        })
+        setNeedsStatusBarAppearanceUpdate()
+        UIAccessibility.post(notification: .screenChanged, argument: controller.view)
     }
 }
