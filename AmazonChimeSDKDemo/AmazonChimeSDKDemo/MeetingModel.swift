@@ -901,6 +901,9 @@ final class MeetingModel: NSObject {
         if second != lastSecond {
             lastSecond = second
             onEvent?(.timer)
+            if screenShareModel.broadcastCaptureModel.isActive {
+                screenShareModel.broadcastCaptureModel.reportOwnContent(present: ownContentPresent)
+            }
         }
     }
 
@@ -1158,7 +1161,7 @@ extension MeetingModel: RealtimeObserver {
                     screenShareModel.broadcastCaptureModel.isBlocked = contentDisabled
                     toast(Str.shareReplaced(name(of: DefaultModality(id: id).base)))
                 }
-                screenShareModel.broadcastCaptureModel.setOwnContentPresent(ownContentPresent)
+                screenShareModel.broadcastCaptureModel.reportOwnContent(present: ownContentPresent)
                 onEvent?(.share)
             } else if !isSelf(id) {
                 someoneNew = true
@@ -1191,7 +1194,7 @@ extension MeetingModel: RealtimeObserver {
                 announce(Str.attendeeLeft(entry.name))
             }
             if entry.isContent {
-                screenShareModel.broadcastCaptureModel.setOwnContentPresent(ownContentPresent)
+                screenShareModel.broadcastCaptureModel.reportOwnContent(present: ownContentPresent)
                 onEvent?(.share)
             }
         }

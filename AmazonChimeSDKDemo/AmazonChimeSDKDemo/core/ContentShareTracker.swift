@@ -15,6 +15,39 @@ enum ContentShareLimit {
     static let joinTimeout: TimeInterval = 10
 }
 
+/// What the app last told the broadcast extension about your content attendee, and when.
+struct ContentPresenceReport: Equatable {
+    /// Seconds after which a report may come from an app that is suspended or no longer running.
+    static let maxAge: TimeInterval = 3
+
+    let present: Bool
+    let at: Date
+
+    init(present: Bool, at: Date) {
+        self.present = present
+        self.at = at
+    }
+
+    /// From `stored`, as read back from user defaults.
+    init?(_ value: Any?) {
+        guard let dictionary = value as? [String: Any], let present = dictionary["present"] as? Bool,
+              let at = dictionary["at"] as? TimeInterval else { return nil }
+        self.init(present: present, at: Date(timeIntervalSince1970: at))
+    }
+
+    var stored: [String: Any] {
+        ["present": present, "at": at.timeIntervalSince1970]
+    }
+
+    /// Only a report of absence written within `maxAge` before `now` counts; a missing or stale report
+    /// does not.
+    static func saysAbsent(_ report: ContentPresenceReport?, now: Date) -> Bool {
+        guard let report = report, !report.present else { return false }
+        let age = now.timeIntervalSince(report.at)
+        return age >= 0 && age <= maxAge
+    }
+}
+
 /// Why a content share stopped: you stopped it, the meeting refused it (it stopped before it started,
 /// or it started but the meeting never let it in), or its connection failed after it started.
 enum ContentShareStop: Equatable {

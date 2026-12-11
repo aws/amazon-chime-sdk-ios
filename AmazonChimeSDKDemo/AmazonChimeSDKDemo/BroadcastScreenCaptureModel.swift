@@ -18,7 +18,7 @@ class BroadcastScreenCaptureModel {
     let userDefaultsKeyCredentials = "demoMeetingCredentials"
     let userDefaultsKeyUrls = "demoMeetingUrls"
     let userDefaultsKeyBroadcastActive = "demoBroadcastActive"
-    let userDefaultsKeyOwnContentPresent = "demoOwnContentPresent"
+    let userDefaultsKeyOwnContentReport = "demoOwnContentReport"
     let logger = ConsoleLogger(name: "BroadcastScreenCaptureModel")
     /// The broadcast extension started or finished a broadcast.
     var onActiveChange: (() -> Void)?
@@ -41,7 +41,7 @@ class BroadcastScreenCaptureModel {
     init(meetingSessionConfig: MeetingSessionConfiguration) {
         self.meetingSessionConfig = meetingSessionConfig
         appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
-        appGroupUserDefaults?.set(false, forKey: userDefaultsKeyOwnContentPresent)
+        appGroupUserDefaults?.removeObject(forKey: userDefaultsKeyOwnContentReport)
         activeObserver = appGroupUserDefaults?.observe(\.demoBroadcastActive, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.onActiveChange?() }
         }
@@ -67,9 +67,9 @@ class BroadcastScreenCaptureModel {
         appGroupUserDefaults?.bool(forKey: userDefaultsKeyBroadcastActive) ?? false
     }
 
-    /// Your content attendee is in the meeting; the broadcast extension reads it for its join check.
-    func setOwnContentPresent(_ present: Bool) {
-        appGroupUserDefaults?.set(present, forKey: userDefaultsKeyOwnContentPresent)
+    /// Whether your content attendee is in the meeting, now; the broadcast extension reads it for its join check.
+    func reportOwnContent(present: Bool) {
+        appGroupUserDefaults?.set(ContentPresenceReport(present: present, at: Date()).stored, forKey: userDefaultsKeyOwnContentReport)
     }
 
     // Broadcast extension is retrieving data from shared App Group User Defaults

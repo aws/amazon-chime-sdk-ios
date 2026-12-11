@@ -16,7 +16,7 @@ let userDefaultsKeyExternalMeetingId = "demoExternalMeetingId"
 let userDefaultsKeyCredentials = "demoMeetingCredentials"
 let userDefaultsKeyUrls = "demoMeetingUrls"
 let userDefaultsKeyBroadcastActive = "demoBroadcastActive"
-let userDefaultsKeyOwnContentPresent = "demoOwnContentPresent"
+let userDefaultsKeyOwnContentReport = "demoOwnContentReport"
 
 class SampleHandler: RPBroadcastSampleHandler {
     let logger = ConsoleLogger(name: "SampleHandler")
@@ -117,8 +117,9 @@ extension SampleHandler: ContentShareObserver {
         contentShare.didStart()
         DispatchQueue.main.asyncAfter(deadline: .now() + ContentShareLimit.joinTimeout) { [weak self] in
             guard let self = self else { return }
-            let present = self.appGroupUserDefaults?.bool(forKey: userDefaultsKeyOwnContentPresent) ?? false
-            guard self.contentShare.notLetIn(ownContentPresent: present) else { return }
+            let report = ContentPresenceReport(self.appGroupUserDefaults?.object(forKey: userDefaultsKeyOwnContentReport))
+            let absent = ContentPresenceReport.saysAbsent(report, now: Date())
+            guard self.contentShare.notLetIn(ownContentPresent: !absent) else { return }
             self.logger.error(msg: "The content attendee did not join; ending the broadcast")
             self.endBroadcast(Str.contentShareRefused)
         }
