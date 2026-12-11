@@ -35,7 +35,6 @@ class InAppScreenCaptureModel {
                 return
             }
             if newValue {
-                isSharingHandler?(true)
                 if stopping {
                     startWhenStopped = true
                 } else {
@@ -44,7 +43,11 @@ class InAppScreenCaptureModel {
             } else {
                 startWhenStopped = false
                 endShare()
-                isSharingHandler?(false)
+            }
+        }
+        didSet {
+            if isSharing != oldValue {
+                isSharingHandler?(isSharing)
             }
         }
     }
@@ -87,6 +90,13 @@ class InAppScreenCaptureModel {
             startWhenStopped = false
             beginCapture()
         }
+    }
+
+    /// Stops a share the meeting did not let in (`ContentShareTracker.notLetIn`), as a refusal.
+    func refuseIfNotLetIn(ownContentPresent: Bool) {
+        guard isSharing, !stopping, contentShareRunning, contentShare.notLetIn(ownContentPresent: ownContentPresent) else { return }
+        isSharing = false
+        stoppedHandler?(.refused)
     }
 
     /// Removes this model's content share observer; call when the meeting ends.

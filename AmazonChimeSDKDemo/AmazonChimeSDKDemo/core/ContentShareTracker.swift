@@ -8,17 +8,24 @@
 
 import Foundation
 
-/// Why a content share stopped: you stopped it, the meeting refused it before it started (for example,
-/// the meeting already has as many content shares as it allows), or it ended after it started.
+enum ContentShareLimit {
+    /// How many people can share content in a meeting at once.
+    static let maxShares = 2
+    /// Seconds after `contentShareDidStart` by which your content attendee has joined a share the meeting let in.
+    static let joinTimeout: TimeInterval = 10
+}
+
+/// Why a content share stopped: you stopped it, the meeting refused it (it stopped before it started,
+/// or it started but the meeting never let it in), or its connection failed after it started.
 enum ContentShareStop: Equatable {
-    case requested, refused, ended
+    case requested, refused, failed
 
     /// What to tell the user; nil when you stopped it.
     var message: String? {
         switch self {
         case .requested: return nil
         case .refused: return Str.contentShareRefused
-        case .ended: return Str.contentShareEnded
+        case .failed: return Str.contentShareFailed
         }
     }
 }
@@ -38,6 +45,12 @@ struct ContentShareTracker {
 
     var stopReason: ContentShareStop {
         if stopRequested { return .requested }
-        return started ? .ended : .refused
+        return started ? .failed : .refused
+    }
+
+    /// Checked `ContentShareLimit.joinTimeout` after `didStart`: a running share whose content attendee
+    /// has not joined was not let in.
+    func notLetIn(ownContentPresent: Bool) -> Bool {
+        started && !stopRequested && !ownContentPresent
     }
 }

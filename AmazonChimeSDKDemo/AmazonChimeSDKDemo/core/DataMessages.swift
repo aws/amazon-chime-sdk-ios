@@ -233,6 +233,11 @@ enum AttendeeLook {
         attendeeId.hasSuffix("#content")
     }
 
+    /// The meeting already has as many content shares as it allows, not counting yours.
+    static func contentSharesFull(attendeeIds: [String], isSelf: (String) -> Bool) -> Bool {
+        attendeeIds.filter { isContent(attendeeId: $0) && !isSelf($0) }.count >= ContentShareLimit.maxShares
+    }
+
     static func baseAttendeeId(_ attendeeId: String) -> String {
         attendeeId.components(separatedBy: "#").first ?? attendeeId
     }

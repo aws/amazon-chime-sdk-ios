@@ -15,6 +15,8 @@ let userDefaultsKeyMeetingId = "demoMeetingId"
 let userDefaultsKeyExternalMeetingId = "demoExternalMeetingId"
 let userDefaultsKeyCredentials = "demoMeetingCredentials"
 let userDefaultsKeyUrls = "demoMeetingUrls"
+let userDefaultsKeyBroadcastActive = "demoBroadcastActive"
+let userDefaultsKeyOwnContentPresent = "demoOwnContentPresent"
 
 class SampleHandler: RPBroadcastSampleHandler {
     let logger = ConsoleLogger(name: "SampleHandler")
@@ -41,12 +43,14 @@ class SampleHandler: RPBroadcastSampleHandler {
         currentMeetingSession = DefaultMeetingSession(configuration: config, logger: logger)
         currentMeetingSession?.audioVideo.addContentShareObserver(observer: self)
         currentMeetingSession?.audioVideo.startContentShare(source: contentShareSource)
+        appGroupUserDefaults?.set(true, forKey: userDefaultsKeyBroadcastActive)
 
         // If the meetingId is changed from the demo app, we need to observe the meetingId and stop broadcast
         userDefaultsObserver = appGroupUserDefaults?.observe(\.demoMeetingId,
                                                  options: [.new, .old]) { [weak self] (_, _) in
             guard let strongSelf = self else { return }
             strongSelf.contentShare.requestStop()
+            strongSelf.appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
             strongSelf.finishBroadcastWithError(NSError(domain: "AmazonChimeSDKDemoBroadcast", code: 1))
         }
     }
@@ -65,6 +69,18 @@ class SampleHandler: RPBroadcastSampleHandler {
         replayKitSource.stop()
         currentMeetingSession?.audioVideo.stopContentShare()
         userDefaultsObserver?.invalidate()
+        appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
+    }
+
+    /// Ends the broadcast from here; iOS shows `message`.
+    private func endBroadcast(_ message: String) {
+        contentShare.requestStop()
+        replayKitSource.stop()
+        currentMeetingSession?.audioVideo.stopContentShare()
+        userDefaultsObserver?.invalidate()
+        appGroupUserDefaults?.set(false, forKey: userDefaultsKeyBroadcastActive)
+        finishBroadcastWithError(NSError(domain: "AmazonChimeSDKDemoBroadcast", code: 2,
+                                         userInfo: [NSLocalizedDescriptionKey: message]))
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -99,16 +115,20 @@ extension SampleHandler: ContentShareObserver {
     func contentShareDidStart() {
         logger.info(msg: "Content share started")
         contentShare.didStart()
+        DispatchQueue.main.asyncAfter(deadline: .now() + ContentShareLimit.joinTimeout) { [weak self] in
+            guard let self = self else { return }
+            let present = self.appGroupUserDefaults?.bool(forKey: userDefaultsKeyOwnContentPresent) ?? false
+            guard self.contentShare.notLetIn(ownContentPresent: present) else { return }
+            self.logger.error(msg: "The content attendee did not join; ending the broadcast")
+            self.endBroadcast(Str.contentShareRefused)
+        }
     }
 
     func contentShareDidStop(status: ContentShareStatus) {
         let stop = contentShare.stopReason
         logger.info(msg: "Content share stopped: \(status.statusCode.description), \(stop)")
         guard let message = stop.message else { return }
-        replayKitSource.stop()
-        userDefaultsObserver?.invalidate()
-        finishBroadcastWithError(NSError(domain: "AmazonChimeSDKDemoBroadcast", code: 2,
-                                         userInfo: [NSLocalizedDescriptionKey: message]))
+        endBroadcast(message)
     }
 }
 

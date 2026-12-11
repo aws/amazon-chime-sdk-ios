@@ -569,9 +569,9 @@ final class MeetingViewController: UIViewController {
         model.screenShareModel.inAppCaptureModel.isSharing || broadcastSharing
     }
 
-    /// Your broadcast extension's content attendee is in the roster.
+    /// Your broadcast extension is broadcasting, or its content attendee is in the roster.
     private var broadcastSharing: Bool {
-        model.roster.keys.contains { AttendeeLook.isContent(attendeeId: $0) && model.isSelf($0) }
+        model.ownContentPresent || model.screenShareModel.broadcastCaptureModel.isActive
     }
 
     private func renderConnection() {
@@ -655,6 +655,10 @@ final class MeetingViewController: UIViewController {
         if broadcastSharing {
             // The system broadcast sheet offers Stop Broadcast.
             startBroadcast()
+            return
+        }
+        if model.contentSharesFull {
+            model.toast(Str.contentShareRefused)
             return
         }
         #if targetEnvironment(simulator)

@@ -12,6 +12,8 @@ import Foundation
 class ScreenShareModel: NSObject {
     let inAppCaptureModel: InAppScreenCaptureModel
     let broadcastCaptureModel: BroadcastScreenCaptureModel
+    /// In-app sharing or the broadcast changed.
+    var onChange: (() -> Void)?
 
     init(meetingSessionConfig: MeetingSessionConfiguration,
          contentShareController: ContentShareController) {
@@ -24,7 +26,9 @@ class ScreenShareModel: NSObject {
             } else {
                 self?.broadcastCaptureModel.isBlocked = false
             }
+            self?.onChange?()
         }
+        broadcastCaptureModel.onActiveChange = { [weak self] in self?.onChange?() }
     }
 
     func stopLocalSharing() {

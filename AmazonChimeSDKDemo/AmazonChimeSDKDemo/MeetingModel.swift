@@ -268,6 +268,15 @@ final class MeetingModel: NSObject {
         return base == localAttendeeId || base == primaryCredentials?.attendeeId
     }
 
+    /// Your content attendee (an in-app share or the broadcast) is in the meeting.
+    var ownContentPresent: Bool {
+        roster.keys.contains { AttendeeLook.isContent(attendeeId: $0) && isSelf($0) }
+    }
+
+    var contentSharesFull: Bool {
+        AttendeeLook.contentSharesFull(attendeeIds: Array(roster.keys)) { isSelf($0) }
+    }
+
     func name(of attendeeId: String) -> String {
         if let entry = roster[attendeeId] { return entry.name }
         let base = DefaultModality(id: attendeeId).base
@@ -516,6 +525,7 @@ final class MeetingModel: NSObject {
     }
 
     private var pictureInPictureCheck: DispatchWorkItem?
+    private var contentShareJoinCheck: DispatchWorkItem?
 
     /// In the background your video stops, unless picture in picture shows it and the camera may keep
     /// running there; it comes back on return.
@@ -908,8 +918,8 @@ final class MeetingModel: NSObject {
         audioVideo.addContentShareObserver(observer: self)
         screenShareModel.inAppCaptureModel.stoppedHandler = { [weak self] stop in
             if let message = stop.message { self?.toast(message) }
-            self?.onEvent?(.share)
         }
+        screenShareModel.onChange = { [weak self] in self?.onEvent?(.share) }
     }
 
     private var observersRemoved = false
@@ -1148,6 +1158,7 @@ extension MeetingModel: RealtimeObserver {
                     screenShareModel.broadcastCaptureModel.isBlocked = contentDisabled
                     toast(Str.shareReplaced(name(of: DefaultModality(id: id).base)))
                 }
+                screenShareModel.broadcastCaptureModel.setOwnContentPresent(ownContentPresent)
                 onEvent?(.share)
             } else if !isSelf(id) {
                 someoneNew = true
@@ -1179,7 +1190,10 @@ extension MeetingModel: RealtimeObserver {
             if !entry.isContent && !isSelf(id) {
                 announce(Str.attendeeLeft(entry.name))
             }
-            if entry.isContent { onEvent?(.share) }
+            if entry.isContent {
+                screenShareModel.broadcastCaptureModel.setOwnContentPresent(ownContentPresent)
+                onEvent?(.share)
+            }
         }
         onEvent?(.roster)
         onEvent?(.hands)
@@ -1427,11 +1441,20 @@ extension MeetingModel: DeviceChangeObserver {
 extension MeetingModel: ContentShareObserver {
     func contentShareDidStart() {
         logger.info(msg: "[DEMO] contentShareDidStart")
+        contentShareJoinCheck?.cancel()
+        let check = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.screenShareModel.inAppCaptureModel.refuseIfNotLetIn(ownContentPresent: self.ownContentPresent)
+        }
+        contentShareJoinCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + ContentShareLimit.joinTimeout, execute: check)
         onEvent?(.share)
     }
 
     func contentShareDidStop(status: ContentShareStatus) {
         logger.info(msg: "[DEMO] contentShareDidStop \(status.statusCode.description)")
+        contentShareJoinCheck?.cancel()
+        contentShareJoinCheck = nil
         onEvent?(.share)
     }
 }
