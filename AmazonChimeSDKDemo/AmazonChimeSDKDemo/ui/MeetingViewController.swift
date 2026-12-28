@@ -678,8 +678,20 @@ final class MeetingViewController: UIViewController {
                                          identifier: "menuShareScreen") { [weak self] in
                     self?.startBroadcast()
                 }),
+            .separator,
+            videoClipItem(),
         ]
         SheetViewController.present(from: self, title: Str.share, items: items)
+    }
+
+    /// Checkable; while you share it applies to the next share.
+    private func videoClipItem() -> SheetItem {
+        SheetItem.action(SheetAction(Str.optimizeForVideoClip, detail: OptimizeForVideoClip.detail(sharing: isSharing),
+                                     icon: Icon.film(), checked: config.bool(.optimizeForVideoClip), keepOpen: true,
+                                     identifier: "menuOptimizeForVideoClip") { [weak self] in
+            guard let self = self else { return }
+            self.config.set(.optimizeForVideoClip, bool: !self.config.bool(.optimizeForVideoClip))
+        })
     }
 
     /// The broadcast must start from `RPSystemBroadcastPickerView`; tap its button for the user.
@@ -707,6 +719,9 @@ final class MeetingViewController: UIViewController {
         }
         if phoneLayout {
             items.append(moreShareItem())
+        }
+        if isSharing {
+            items.append(videoClipItem())
         }
         if !model.videoDisabled {
             items.append(SheetItem.action(SheetAction(Str.cameraOptions, icon: Icon.video(16)) { [weak self] in

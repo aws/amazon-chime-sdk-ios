@@ -31,6 +31,14 @@ class ScreenShareModel: NSObject {
         broadcastCaptureModel.onActiveChange = { [weak self] in self?.onChange?() }
     }
 
+    /// Read when a share starts (`OptimizeForVideoClip`).
+    var optimizeForVideoClip = false {
+        didSet {
+            inAppCaptureModel.optimizeForVideoClip = optimizeForVideoClip
+            broadcastCaptureModel.appGroupUserDefaults?.set(optimizeForVideoClip, forKey: OptimizeForVideoClip.userDefaultsKey)
+        }
+    }
+
     func stopLocalSharing() {
         inAppCaptureModel.isSharing = false
         broadcastCaptureModel.isBlocked = true

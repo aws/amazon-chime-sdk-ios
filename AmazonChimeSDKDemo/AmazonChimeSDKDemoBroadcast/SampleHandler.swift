@@ -42,6 +42,8 @@ class SampleHandler: RPBroadcastSampleHandler {
         }
         currentMeetingSession = DefaultMeetingSession(configuration: config, logger: logger)
         currentMeetingSession?.audioVideo.addContentShareObserver(observer: self)
+        let videoClip = appGroupUserDefaults?.bool(forKey: OptimizeForVideoClip.userDefaultsKey) ?? false
+        replayKitSource.videoContentHint = videoClip ? .motion : .detail
         currentMeetingSession?.audioVideo.startContentShare(source: contentShareSource)
         appGroupUserDefaults?.set(true, forKey: userDefaultsKeyBroadcastActive)
 

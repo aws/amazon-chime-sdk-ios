@@ -16,7 +16,7 @@ enum OptionKey: String, CaseIterable {
     case joinMuted, noiseSuppression, echoReduction, audioMode, audioDevices, disableAudioRedundancy, reconnectTimeoutMs
     case cameraOnAtJoin, mirrorSelfView, videoOnlyStage
     case backgroundEffect, backgroundBlurStrength, backgroundColor, backgroundImage
-    case maxContentShare
+    case maxContentShare, optimizeForVideoClip
     case captionsSize, captionsLanguage
     case transcriptionEngine, transcriptionRegion, transcriptionIdentifyLanguage
     case transcriptionLanguageOptions, transcriptionPreferredLanguage, transcriptionCustomLanguageModel
@@ -325,6 +325,8 @@ enum DemoOptions {
                    label: "Allow the maximum number of simultaneous content shares", group: .video,
                    section: Str.contentShareSection, audience: .developer, applies: .live,
                    kind: .boolean, defaultValue: .bool(false)),
+        OptionSpec(.optimizeForVideoClip, param: nil, label: Str.optimizeForVideoClip, group: .video, audience: .user,
+                   applies: .live, hidden: true, kind: .boolean, defaultValue: .bool(false)),
         OptionSpec(.captionsSize, param: "captions-size", label: "Caption size", group: .captions, audience: .user,
                    applies: .live, persist: true,
                    kind: .select([OptionChoice(value: "small", label: "Small"),

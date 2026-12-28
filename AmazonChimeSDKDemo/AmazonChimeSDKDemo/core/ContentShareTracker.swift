@@ -15,6 +15,17 @@ enum ContentShareLimit {
     static let joinTimeout: TimeInterval = 10
 }
 
+/// "Optimize for video clip": a share gives the SDK the motion content hint instead of its source's
+/// default (text for this app, detail for the screen). The hint is read when a share starts.
+enum OptimizeForVideoClip {
+    /// App Group key the app writes and the broadcast extension reads when its share starts.
+    static let userDefaultsKey = "demoOptimizeForVideoClip"
+
+    static func detail(sharing: Bool) -> String? {
+        sharing ? Str.takesEffectNextShare : nil
+    }
+}
+
 /// What the app last told the broadcast extension about your content attendee, and when.
 struct ContentPresenceReport: Equatable {
     /// Seconds after which a report may come from an app that is suspended or no longer running.

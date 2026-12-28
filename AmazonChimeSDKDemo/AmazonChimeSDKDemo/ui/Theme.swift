@@ -171,6 +171,7 @@ enum Icon {
     static func focus(_ s: CGFloat = 16) -> UIImage? { image(["viewfinder"], size: s) }
     static func sliders(_ s: CGFloat = 16) -> UIImage? { image(["slider.horizontal.3"], size: s) }
     static func listNumber(_ s: CGFloat = 16) -> UIImage? { image(["list.number"], size: s) }
+    static func film(_ s: CGFloat = 16) -> UIImage? { image(["film"], size: s) }
     static func sparkles(_ s: CGFloat = 20) -> UIImage? { image(["sparkles", "wand.and.stars"], size: s) }
     static func check(_ s: CGFloat = 16) -> UIImage? { image(["checkmark"], size: s, weight: .semibold) }
     static func chevronDown(_ s: CGFloat = 12) -> UIImage? { image(["chevron.down"], size: s, weight: .semibold) }

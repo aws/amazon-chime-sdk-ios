@@ -236,6 +236,8 @@ enum Str {
     // MARK: Share menu (iOS: in-app capture and the ReplayKit broadcast extension)
     static let shareThisApp = "Share this app"
     static let shareThisAppDescription = "Only what this app shows"
+    static let optimizeForVideoClip = "Optimize for video clip"
+    static let takesEffectNextShare = "Takes effect when sharing next starts"
     static let shareDeviceScreen = "Share your screen"
     static let shareDeviceScreenDescription = "The system asks to start a broadcast"
     static let shareUnavailableSimulator = "Not available in the simulator"

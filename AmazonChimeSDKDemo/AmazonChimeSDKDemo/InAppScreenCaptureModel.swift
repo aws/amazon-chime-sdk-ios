@@ -18,6 +18,7 @@ class InAppScreenCaptureModel {
     var isSharingHandler: ((Bool) -> Void)?
     /// The meeting refused or ended the share; called after `isSharing` turned false.
     var stoppedHandler: ((ContentShareStop) -> Void)?
+    var optimizeForVideoClip = false
 
     /// The current share's capture source.
     private(set) var inAppScreenCaptureSource: InAppScreenCaptureSource?
@@ -59,6 +60,9 @@ class InAppScreenCaptureModel {
 
     private func beginCapture() {
         let source = InAppScreenCaptureSource(logger: logger)
+        if optimizeForVideoClip {
+            source.videoContentHint = .motion
+        }
         source.addCaptureSourceObserver(observer: self)
         inAppScreenCaptureSource = source
         source.start()

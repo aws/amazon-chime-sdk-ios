@@ -228,6 +228,8 @@ final class MeetingModel: NSObject {
             videoModel.mirrorSelfView = config.bool(.mirrorSelfView)
         case .logLevel:
             logger.setLogLevel(level: JoinRequestService.logLevel(config.string(.logLevel)))
+        case .optimizeForVideoClip:
+            screenShareModel.optimizeForVideoClip = config.bool(.optimizeForVideoClip)
         default:
             break
         }
@@ -944,6 +946,7 @@ final class MeetingModel: NSObject {
             if let message = stop.message { self?.toast(message) }
         }
         screenShareModel.onChange = { [weak self] in self?.onEvent?(.share) }
+        screenShareModel.optimizeForVideoClip = config.bool(.optimizeForVideoClip)
     }
 
     private var observersRemoved = false
