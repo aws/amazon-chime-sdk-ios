@@ -36,6 +36,7 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
     private var statusHeight: NSLayoutConstraint?
     private let actionsRow = UIStackView()
     private var busy = false
+    private var configToken: UUID?
 
     init(config: DemoConfig) {
         self.config = config
@@ -47,10 +48,19 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    deinit {
+        if let token = configToken { config.removeListener(token) }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Palette.bg
         buildLayout()
+        configToken = config.addListener { [weak self] key in
+            guard key == .joinInfoOverride else { return }
+            self?.updateContinue()
+            self?.render()
+        }
         meetingField.text = config.meeting
         nameField.text = config.name
         updateContinue()
@@ -257,14 +267,22 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         }
     }
 
+    /// Override join info replaces the fields and the lookup.
+    private var hasJoinInfoOverride: Bool {
+        JoinInfoOverride.parse(config.string(.joinInfoOverride)) != nil
+    }
+
     private func render() {
         let title = (meetingField.text ?? "").trimmingCharacters(in: .whitespaces)
-        let newMeeting = !title.isEmpty && meetingExists == false
+        let override = hasJoinInfoOverride
+        let newMeeting = !override && !title.isEmpty && meetingExists == false
         UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) {
             // The box is there as soon as a meeting is entered; it is empty while the lookup runs.
-            self.status.isHidden = title.isEmpty
-            self.status.isAccessibilityElement = !title.isEmpty && self.meetingExists != nil
+            self.status.isHidden = title.isEmpty && !override
+            self.status.isAccessibilityElement = override || (!title.isEmpty && self.meetingExists != nil)
             switch self.meetingExists {
+            case _ where override:
+                self.status.show(Str.joinInfoOverrideActive, kind: .warning)
             case .some(true):
                 self.status.show(Str.meetingExists(DemoRegions.displayName(self.region)), kind: .live)
             case .some(false):
@@ -321,6 +339,12 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
     private func submit() {
         let meeting = (meetingField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let name = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasJoinInfoOverride {
+            dismissKeyboard()
+            setBusy(true)
+            onContinue?(meeting, String(name.prefix(55)), region)
+            return
+        }
         guard !meeting.isEmpty else {
             meetingField.becomeFirstResponder()
             return
@@ -343,7 +367,8 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func updateContinue() {
-        continueButton.isEnabled = !busy && JoinRequest.canSubmit(meeting: meetingField.text ?? "", name: nameField.text ?? "")
+        continueButton.isEnabled = !busy && (hasJoinInfoOverride
+            || JoinRequest.canSubmit(meeting: meetingField.text ?? "", name: nameField.text ?? ""))
     }
 
     // MARK: UITextFieldDelegate

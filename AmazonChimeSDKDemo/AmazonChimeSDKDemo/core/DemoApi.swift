@@ -11,6 +11,55 @@ import Foundation
 import FoundationNetworking
 #endif
 
+/// Settings > General > Override join info: a join from outside the demo server, as the server's join
+/// response (`{"JoinInfo": {"Meeting": ..., "Attendee": ...}}`) or its `JoinInfo` alone, where Meeting is a
+/// GetMeeting response and Attendee a CreateAttendee response.
+enum JoinInfoOverride {
+    /// nil when the field is empty.
+    static func parse(_ text: String) -> Result<JoinMeetingResponse, JoinInfoOverrideError>? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let data = Data(trimmed.utf8)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .failure(JoinInfoOverrideError(Str.joinInfoNotJson))
+        }
+        do {
+            if object["JoinInfo"] != nil {
+                return .success(try JSONDecoder().decode(JoinMeetingResponse.self, from: data))
+            }
+            return .success(JoinMeetingResponse(joinInfo: try JSONDecoder().decode(CreateJoinInfo.self, from: data)))
+        } catch let DecodingError.keyNotFound(key, context) {
+            return .failure(JoinInfoOverrideError(Str.joinInfoMissing(path(context.codingPath + [key]))))
+        } catch let DecodingError.typeMismatch(_, context), let DecodingError.valueNotFound(_, context) {
+            return .failure(JoinInfoOverrideError(Str.joinInfoWrongType(path(context.codingPath))))
+        } catch {
+            return .failure(JoinInfoOverrideError(Str.joinInfoNotJson))
+        }
+    }
+
+    /// The meeting title and your name the meeting screen shows.
+    static func meetingTitle(_ response: JoinMeetingResponse) -> String {
+        let meeting = response.joinInfo.meeting.meeting
+        return meeting.externalMeetingId ?? meeting.meetingId
+    }
+
+    static func name(_ response: JoinMeetingResponse) -> String {
+        AttendeeLook.displayName(externalUserId: response.joinInfo.attendee.attendee.externalUserId)
+    }
+
+    private static func path(_ keys: [CodingKey]) -> String {
+        keys.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
+    }
+}
+
+struct JoinInfoOverrideError: Error, Equatable {
+    let message: String
+
+    init(_ detail: String) {
+        message = Str.invalidJoinInfoOverride(detail)
+    }
+}
+
 /// The demo server's routes. Every query value is
 /// percent-encoded, so `&`, `=`, `+` and spaces in a typed meeting title or name stay intact.
 struct JoinRequest: Equatable {

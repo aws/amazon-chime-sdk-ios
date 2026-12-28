@@ -98,12 +98,24 @@ final class MeetingModule {
         return true
     }
 
+    /// Joins through the demo server, or with Override join info when it is set.
     private func continueFromJoin(meeting: String, name: String, region: String, done: @escaping () -> Void) {
         config.meeting = meeting
         config.region = region
-        config.rememberName(name)
+        if !name.isEmpty { config.rememberName(name) }
+        if let override = JoinInfoOverride.parse(config.string(.joinInfoOverride)) {
+            done()
+            switch override {
+            case let .failure(error):
+                logger.error(msg: "[DEMO] \(error.message)")
+                showFailed(title: Str.couldNotJoin, body: nil, error: error.message)
+            case let .success(response):
+                logger.info(msg: "[DEMO] Joining with Override join info")
+                joined(response, meeting: JoinInfoOverride.meetingTitle(response), name: JoinInfoOverride.name(response))
+            }
+            return
+        }
         let request = JoinRequest.from(config: config.snapshot, meeting: meeting, name: name, region: region)
-        let api = self.api
         api.join(request) { [weak self] result in
             guard let self = self else { return }
             done()
@@ -112,16 +124,19 @@ final class MeetingModule {
                 self.logger.error(msg: "[DEMO] Join request failed: \(error.message)")
                 self.showFailed(title: Str.couldNotJoin, body: nil, error: error.message)
             case let .success(response):
-                let model = MeetingModel(meetingTitle: meeting, selfName: name, config: self.config, api: api,
-                                         joinResponse: response)
-                if !self.isKnownRegion(response.joinInfo.meeting.meeting.mediaRegion) {
-                    self.logger.info(msg: "[DEMO] Media region \(response.joinInfo.meeting.meeting.mediaRegion)")
-                }
-                self.config.region = response.joinInfo.meeting.meeting.mediaRegion
-                self.meetings[model.uuid] = model
-                self.afterAuthenticate(model)
+                self.joined(response, meeting: meeting, name: name)
             }
         }
+    }
+
+    private func joined(_ response: JoinMeetingResponse, meeting: String, name: String) {
+        let model = MeetingModel(meetingTitle: meeting, selfName: name, config: config, api: api, joinResponse: response)
+        if !isKnownRegion(response.joinInfo.meeting.meeting.mediaRegion) {
+            logger.info(msg: "[DEMO] Media region \(response.joinInfo.meeting.meeting.mediaRegion)")
+        }
+        config.region = response.joinInfo.meeting.meeting.mediaRegion
+        meetings[model.uuid] = model
+        afterAuthenticate(model)
     }
 
     private func isKnownRegion(_ code: String) -> Bool { DemoRegions.isKnown(code) }
@@ -258,10 +273,32 @@ final class MeetingModule {
     /// Looks the meeting up first; gone -> "The meeting has ended"; else rejoins in place, reusing the
     /// attendee when the meeting ID is unchanged, skipping the device page and restoring mute and camera.
     /// A failed lookup keeps this screen so Rejoin can be tried again.
+    /// With Override join info set, rejoins with it and skips the lookup.
     private func rejoin(from screen: StatusCardViewController) {
         guard let last = lastLeft else { return }
         screen.setButtonsEnabled(false)
         let api = self.api
+        let rejoinWith: (JoinMeetingResponse) -> Void = { [weak self] response in
+            guard let self = self else { return }
+            let model = MeetingModel(meetingTitle: last.title, selfName: last.selfName, config: self.config,
+                                     api: api, joinResponse: response)
+            self.meetings[model.uuid] = model
+            if model.call != nil {
+                self.startCallKit(model, muted: last.wasMuted, cameraOn: last.wasVideoOn)
+            } else {
+                self.enterMeeting(model, muted: last.wasMuted, cameraOn: last.wasVideoOn)
+            }
+        }
+        if let override = JoinInfoOverride.parse(config.string(.joinInfoOverride)) {
+            switch override {
+            case let .success(response):
+                rejoinWith(response)
+            case let .failure(error):
+                screen.setButtonsEnabled(true)
+                ToastCenter.shared.show(Str.failed(Str.contextRejoin, error.message))
+            }
+            return
+        }
         api.lookup(last.title) { [weak self] lookup in
             guard let self = self else { return }
             guard let lookup = lookup else {
@@ -272,16 +309,6 @@ final class MeetingModule {
             guard lookup.exists else {
                 self.showLeft(reason: .ended, meeting: last.title)
                 return
-            }
-            let rejoinWith: (JoinMeetingResponse) -> Void = { response in
-                let model = MeetingModel(meetingTitle: last.title, selfName: last.selfName, config: self.config,
-                                         api: api, joinResponse: response)
-                self.meetings[model.uuid] = model
-                if model.call != nil {
-                    self.startCallKit(model, muted: last.wasMuted, cameraOn: last.wasVideoOn)
-                } else {
-                    self.enterMeeting(model, muted: last.wasMuted, cameraOn: last.wasVideoOn)
-                }
             }
             if lookup.meetingId == last.chimeMeetingId {
                 rejoinWith(last.joinResponse)

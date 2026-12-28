@@ -763,3 +763,58 @@ final class DemoTextField: UITextField {
         layer.borderColor = (isFirstResponder ? Palette.accent : Palette.border).resolvedColor(with: traitCollection).cgColor
     }
 }
+
+/// The demo's multi-line text field: monospaced, with no autocorrection or smart punctuation so pasted JSON
+/// stays as it is, seven lines tall (it scrolls beyond), and a Done bar since Return adds a line.
+final class DemoTextView: UITextView, UITextViewDelegate {
+    var onBeginEditing: (() -> Void)?
+    var onEndEditing: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        font = Fonts.mono(12)
+        adjustsFontForContentSizeCategory = true
+        textColor = Palette.text
+        backgroundColor = Palette.surface
+        layer.cornerRadius = Metrics.radiusS
+        textContainerInset = UIEdgeInsets(top: 9, left: 6, bottom: 9, right: 6)
+        autocorrectionType = .no
+        autocapitalizationType = .none
+        spellCheckingType = .no
+        smartQuotesType = .no
+        smartDashesType = .no
+        keyboardType = .asciiCapable
+        delegate = self
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        bar.items = [UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+                     UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+                         self?.resignFirstResponder()
+                     })]
+        inputAccessoryView = bar
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: ceil((font?.lineHeight ?? 15) * 7) + 18).isActive = true
+        updateBorder()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        updateBorder()
+        onBeginEditing?()
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        updateBorder()
+        onEndEditing?()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateBorder()
+    }
+
+    private func updateBorder() {
+        layer.borderWidth = isFirstResponder ? 2 : 1
+        layer.borderColor = (isFirstResponder ? Palette.accent : Palette.border).resolvedColor(with: traitCollection).cgColor
+    }
+}

@@ -374,4 +374,12 @@ enum Str {
     static let effectColor = "Color"
     static let effectImage = "Image"
     static let colorNames = ["Blue", "Teal", "Green", "Purple", "Red", "Slate", "Stone"]
+    static let joinInfoOverride = "Override join info"
+    static let joinInfoOverrideHelp = "Join a meeting created outside the demo server: paste {\"JoinInfo\": {\"Meeting\": <GetMeeting response>, \"Attendee\": <CreateAttendee response>}}. Continue then skips the demo server. Clear it to join normally."
+    static func invalidJoinInfoOverride(_ detail: String) -> String { "Invalid join info override: \(detail)" }
+    static let joinInfoNotJson = "it is not a JSON object."
+    static func joinInfoMissing(_ path: String) -> String { "\(path) is missing." }
+    static func joinInfoWrongType(_ path: String) -> String { "\(path) has the wrong type." }
+    static func joinInfoOverrideReady(_ meeting: String, _ name: String) -> String { "Continue joins \(meeting) as \(name)." }
+    static let joinInfoOverrideActive = "Override join info is set in Settings, so Continue joins that meeting."
 }

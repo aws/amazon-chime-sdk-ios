@@ -666,6 +666,9 @@ final class SettingsViewController: UIViewController {
             let field = settingField(spec, placeholder: placeholder, numeric: false)
             control = field
             stacked = true
+        case .multilineText:
+            control = settingTextView(spec)
+            stacked = true
         case let .number(_, _, placeholder):
             let field = settingField(spec, placeholder: placeholder, numeric: true)
             control = field
@@ -725,30 +728,65 @@ final class SettingsViewController: UIViewController {
                          })]
             field.inputAccessoryView = bar
         }
-        field.addAction(UIAction { [weak self] _ in
-            self?.editingText = true
-            // Moving from one field to another keeps the keyboard up, so no keyboard notification comes.
-            DispatchQueue.main.async { self?.scrollToEditingField() }
-        }, for: .editingDidBegin)
+        field.addAction(UIAction { [weak self] _ in self?.beginEditingText() }, for: .editingDidBegin)
         let commit = UIAction { [weak self, weak field] _ in
             guard let self = self, let field = field else { return }
-            let raw = (field.text ?? "").trimmingCharacters(in: .whitespaces)
-            if let value = spec.parse(raw) {
-                self.config.set(spec.key, value) // no render yet: `editingText` is still set
-            } else {
+            if !self.commitText(spec, (field.text ?? "").trimmingCharacters(in: .whitespaces)) {
                 field.text = self.config.string(spec.key)
-            }
-            self.editingText = false
-            // Rebuilding the rows now would remove a field that is just taking focus; that field's own
-            // commit renders instead.
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self, !self.editingText else { return }
-                self.render()
             }
         }
         field.addAction(commit, for: .editingDidEnd)
         field.addAction(UIAction { [weak field] _ in field?.resignFirstResponder() }, for: .editingDidEndOnExit)
         return field
+    }
+
+    /// Override join info also says under the field whether Continue will use it, or why not.
+    private func settingTextView(_ spec: OptionSpec) -> UIView {
+        let textView = DemoTextView()
+        textView.text = config.string(spec.key)
+        textView.accessibilityLabel = spec.label
+        textView.accessibilityIdentifier = identifier(spec)
+        textView.onBeginEditing = { [weak self] in self?.beginEditingText() }
+        textView.onEndEditing = { [weak self, weak textView] in
+            guard let self = self, let textView = textView else { return }
+            _ = self.commitText(spec, textView.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard spec.key == .joinInfoOverride, let result = JoinInfoOverride.parse(config.string(spec.key)) else { return textView }
+        let status: UILabel
+        switch result {
+        case let .success(response):
+            status = UILabel.make(Str.joinInfoOverrideReady(JoinInfoOverride.meetingTitle(response), JoinInfoOverride.name(response)),
+                                  font: Fonts.help, color: Palette.textMuted, lines: 0)
+        case let .failure(error):
+            status = UILabel.make(error.message, font: Fonts.help, color: Palette.danger, lines: 0)
+        }
+        status.accessibilityIdentifier = "settingJoinInfoOverrideStatus"
+        let stack = UIStackView(arrangedSubviews: [textView, status])
+        stack.axis = .vertical
+        stack.spacing = 6
+        return stack
+    }
+
+    private func beginEditingText() {
+        editingText = true
+        // Moving from one field to another keeps the keyboard up, so no keyboard notification comes.
+        DispatchQueue.main.async { [weak self] in self?.scrollToEditingField() }
+    }
+
+    /// False when `raw` does not validate.
+    private func commitText(_ spec: OptionSpec, _ raw: String) -> Bool {
+        let value = spec.parse(raw)
+        if let value = value {
+            config.set(spec.key, value) // no render yet: `editingText` is still set
+        }
+        editingText = false
+        // Rebuilding the rows now would remove a field that is just taking focus; that field's own
+        // commit renders instead.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, !self.editingText else { return }
+            self.render()
+        }
+        return value != nil
     }
 
     private func pick(_ spec: OptionSpec, choices: [OptionChoice]) {

@@ -12,7 +12,7 @@ import Foundation
 // params are shared with the other demo apps' meeting links, so keep them unchanged.
 
 enum OptionKey: String, CaseIterable {
-    case theme, logLevel, serverUrl, callKit
+    case theme, logLevel, serverUrl, joinInfoOverride, callKit
     case joinMuted, noiseSuppression, echoReduction, audioMode, audioDevices, disableAudioRedundancy, reconnectTimeoutMs
     case cameraOnAtJoin, mirrorSelfView, videoOnlyStage
     case backgroundEffect, backgroundBlurStrength, backgroundColor, backgroundImage
@@ -58,6 +58,7 @@ enum OptionKind {
     case boolean
     case select([OptionChoice], segmented: Bool)
     case text(placeholder: String, pattern: String?)
+    case multilineText
     case number(min: Int, max: Int, placeholder: String)
 }
 
@@ -158,6 +159,8 @@ struct OptionSpec {
             if let pattern = pattern, string.range(of: pattern, options: [.regularExpression, .caseInsensitive]) == nil {
                 return nil
             }
+            return .text(string)
+        case .multilineText:
             return .text(string)
         case let .number(min, max, _):
             if string.isEmpty { return .number(nil) }
@@ -260,6 +263,9 @@ enum DemoOptions {
                    help: "Leave empty to use the server this app was built with.", group: .general,
                    audience: .developer, applies: .join, persist: true,
                    kind: .text(placeholder: "https://example.com/Prod/", pattern: nil), defaultValue: .text("")),
+        OptionSpec(.joinInfoOverride, param: nil, label: Str.joinInfoOverride, help: Str.joinInfoOverrideHelp, group: .general,
+                   audience: .developer, applies: .join,
+                   kind: .multilineText, defaultValue: .text("")),
         // iOS: CallKit integration (existing CallKitOption).
         OptionSpec(.callKit, param: "callkit", label: "CallKit", group: .general, audience: .developer,
                    applies: .join,
