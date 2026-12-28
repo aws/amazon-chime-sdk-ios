@@ -115,7 +115,7 @@ final class SheetViewController: UIViewController {
         fullWidth.priority = .defaultHigh
         let bottom = sheet.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         let fitHeight = scroll.heightAnchor.constraint(equalTo: stack.heightAnchor)
-        fitHeight.priority = .defaultHigh
+        fitHeight.priority = UILayoutPriority(UILayoutPriority.defaultHigh.rawValue - 1)
         NSLayoutConstraint.activate([
             maxWidth, fullWidth, bottom,
             sheet.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -420,7 +420,7 @@ final class DialogViewController: UIViewController {
         scroll.addSubview(column)
         column.translatesAutoresizingMaskIntoConstraints = false
         let fitContent = scroll.heightAnchor.constraint(equalTo: scroll.contentLayoutGuide.heightAnchor)
-        fitContent.priority = UILayoutPriority(999)
+        fitContent.priority = UILayoutPriority(UILayoutPriority.defaultHigh.rawValue - 1)
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
             column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
