@@ -103,7 +103,8 @@ final class MeetingModel: NSObject {
     private(set) var roster: [String: RosterEntry] = [:]
     private(set) var joinOrder: [String] = []
     private var remoteSources: [String: RemoteVideoSource] = [:]
-    private var subscribed: [String: VideoPriority] = [:]
+    private var subscribed: [String: TileSubscription] = [:]
+    private var tileChoices = TileVideoChoices()
     private(set) var remoteTiles: [String: VideoTileState] = [:]
     private(set) var localTile: VideoTileState?
     private(set) var pausedByUser = Set<Int>()
@@ -634,20 +635,25 @@ final class MeetingModel: NSObject {
         replan()
     }
 
-    /// Subscribes to the current page's remote video only (priority: featured highest), and to content
-    /// even when incoming camera video is turned off.
+    /// Subscribes to the current page's remote video only (`TileVideoChoices`), and to content even when
+    /// incoming camera video is turned off.
     private func updateSubscriptions(force: [String]?) {
-        var wanted: [String: VideoPriority] = [:]
+        var wanted: [String: TileSubscription] = [:]
         for id in force ?? plan.subscribedVideo {
-            wanted[id] = (id == plan.featured || id == pinned || AttendeeLook.isContent(attendeeId: id)) ? .highest : .high
+            wanted[id] = tileSubscription(id)
         }
         var added: [RemoteVideoSource: VideoSubscriptionConfiguration] = [:]
         var removed: [RemoteVideoSource] = []
-        for (id, priority) in wanted where subscribed[id] != priority {
+        for (id, subscription) in wanted where subscribed[id] != subscription {
             guard let source = remoteSources[id] else { continue }
-            let subscription = VideoSubscriptionConfiguration()
-            subscription.priority = priority
-            added[source] = subscription
+            let configuration = VideoSubscriptionConfiguration()
+            configuration.priority = VideoPriority(rawValue: subscription.priority.rawValue) ?? .high
+            switch subscription.resolution {
+            case .low: configuration.targetResolution = .low
+            case .medium: configuration.targetResolution = .medium
+            case .high: configuration.targetResolution = .high
+            }
+            added[source] = configuration
         }
         for id in subscribed.keys where wanted[id] == nil {
             if let source = remoteSources[id] { removed.append(source) }
@@ -668,6 +674,21 @@ final class MeetingModel: NSObject {
 
     func unbind(tileId: Int) {
         audioVideo.unbindVideoView(tileId: tileId)
+    }
+
+    /// The resolution and priority the tile menu shows checked.
+    func tileSubscription(_ attendeeId: String) -> TileSubscription {
+        tileChoices.subscription(attendeeId, featured: plan.featured, pinned: pinned)
+    }
+
+    func chooseTileVideo(_ attendeeId: String, resolution: TileVideoResolution) {
+        tileChoices.choose(resolution, for: attendeeId)
+        replan()
+    }
+
+    func chooseTileVideo(_ attendeeId: String, priority: TileVideoPriority) {
+        tileChoices.choose(priority, for: attendeeId)
+        replan()
     }
 
     func togglePin(_ attendeeId: String) {

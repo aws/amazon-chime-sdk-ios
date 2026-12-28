@@ -945,8 +945,42 @@ final class MeetingViewController: UIViewController {
             items.append(SheetItem.action(SheetAction(paused ? Str.resumeVideo : Str.pauseVideo, icon: paused ? Icon.play() : Icon.pause()) { [weak self] in
                 self?.model.togglePause(attendeeId)
             }))
+            if !AttendeeLook.isContent(attendeeId: attendeeId) {
+                let subscription = model.tileSubscription(attendeeId)
+                items.append(.separator)
+                items.append(SheetItem.action(SheetAction(Str.videoResolution, detail: subscription.resolution.label, icon: Icon.focus(),
+                                                          identifier: "menuTileResolution") { [weak self] in
+                    self?.openTileResolutionMenu(attendeeId)
+                }))
+                items.append(SheetItem.action(SheetAction(Str.videoPriority, detail: subscription.priority.label, icon: Icon.listNumber(),
+                                                          identifier: "menuTilePriority") { [weak self] in
+                    self?.openTilePriorityMenu(attendeeId)
+                }))
+            }
         }
         SheetViewController.present(from: self, title: model.name(of: attendeeId), items: items)
+    }
+
+    private func openTileResolutionMenu(_ attendeeId: String) {
+        let current = model.tileSubscription(attendeeId).resolution
+        let items: [SheetItem] = [.note(Str.videoResolutionNote)] + TileVideoResolution.allCases.map { resolution in
+            SheetItem.action(SheetAction(resolution.label, checked: resolution == current,
+                                         identifier: "menuTileResolution\(resolution.label)") { [weak self] in
+                self?.model.chooseTileVideo(attendeeId, resolution: resolution)
+            })
+        }
+        SheetViewController.present(from: self, title: Str.videoResolution, items: items)
+    }
+
+    private func openTilePriorityMenu(_ attendeeId: String) {
+        let current = model.tileSubscription(attendeeId).priority
+        let items: [SheetItem] = [.note(Str.videoPriorityNote)] + TileVideoPriority.allCases.map { priority in
+            SheetItem.action(SheetAction(priority.label, checked: priority == current,
+                                         identifier: "menuTilePriority\(priority.label)") { [weak self] in
+                self?.model.chooseTileVideo(attendeeId, priority: priority)
+            })
+        }
+        SheetViewController.present(from: self, title: Str.videoPriority, items: items)
     }
 
     // MARK: Dialogs

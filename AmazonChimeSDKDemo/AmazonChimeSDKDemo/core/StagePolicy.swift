@@ -282,6 +282,62 @@ final class SpeakingTracker {
     }
 }
 
+/// The tile menu's Video resolution for one remote camera video.
+enum TileVideoResolution: CaseIterable {
+    case low, medium, high
+
+    var label: String {
+        switch self {
+        case .low: return Str.low
+        case .medium: return Str.medium
+        case .high: return Str.high
+        }
+    }
+}
+
+/// The tile menu's Video priority for one remote camera video; raw values are the SDK's `VideoPriority`.
+enum TileVideoPriority: Int, CaseIterable {
+    case lowest = 0, low = 10, medium = 20, high = 30, highest = 40
+
+    var label: String {
+        switch self {
+        case .lowest: return Str.lowest
+        case .low: return Str.low
+        case .medium: return Str.medium
+        case .high: return Str.high
+        case .highest: return Str.highest
+        }
+    }
+}
+
+struct TileSubscription: Equatable {
+    var resolution: TileVideoResolution
+    var priority: TileVideoPriority
+}
+
+/// The Video resolution and Video priority you chose per remote camera video; videos without a choice,
+/// and content, keep the stage's subscription: high resolution, highest priority when featured, pinned
+/// or content, high otherwise.
+struct TileVideoChoices {
+    private var resolutions: [String: TileVideoResolution] = [:]
+    private var priorities: [String: TileVideoPriority] = [:]
+
+    mutating func choose(_ resolution: TileVideoResolution, for attendeeId: String) {
+        resolutions[attendeeId] = resolution
+    }
+
+    mutating func choose(_ priority: TileVideoPriority, for attendeeId: String) {
+        priorities[attendeeId] = priority
+    }
+
+    func subscription(_ attendeeId: String, featured: String?, pinned: String?) -> TileSubscription {
+        let content = AttendeeLook.isContent(attendeeId: attendeeId)
+        let stagePriority: TileVideoPriority = attendeeId == featured || attendeeId == pinned || content ? .highest : .high
+        guard !content else { return TileSubscription(resolution: .high, priority: stagePriority) }
+        return TileSubscription(resolution: resolutions[attendeeId] ?? .high, priority: priorities[attendeeId] ?? stagePriority)
+    }
+}
+
 enum MeetingClock {
     /// `m:ss`, minutes unbounded (`0:04`, `75:12`).
     static func format(seconds: Int) -> String {
