@@ -222,6 +222,28 @@ enum AudioDevicesOption: String {
     var label: String { DemoOptions.spec(.audioDevices).label(forValue: rawValue) }
 }
 
+/// The Microphone row on the device page, in Settings and in Audio options: the current input (iOS picks it
+/// with the audio route), or why there is none.
+struct MicrophoneRow: Equatable {
+    let title: String
+    let detail: String?
+
+    init(title: String, detail: String?) {
+        self.title = title
+        self.detail = detail
+    }
+
+    init(devices: AudioDevicesOption, allowed: Bool, input: String?) {
+        if !devices.microphone {
+            self.init(title: Str.notUsedByAudioDevices(devices.label), detail: nil)
+        } else if !allowed {
+            self.init(title: Str.microphoneBlockedLabel, detail: Str.accessOff(Str.microphone))
+        } else {
+            self.init(title: input ?? Str.deviceSelectionUnavailable, detail: Str.microphoneRouteNote)
+        }
+    }
+}
+
 /// The Video configuration dialog's max bitrate field: empty is 0 (the SDK default); nil when it is not a
 /// whole number of kbps.
 enum VideoMaxBitrate {

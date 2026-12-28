@@ -42,6 +42,8 @@ enum SheetItem {
     case header(String)
     case separator
     case note(String)
+    /// A row that shows a value and cannot be tapped.
+    case info(String, detail: String?, icon: UIImage?, identifier: String?)
     case action(SheetAction)
     case custom(UIView)
 }
@@ -237,6 +239,11 @@ final class SheetViewController: UIViewController {
                 wrapper.addSubview(label)
                 label.pinEdges(to: wrapper, insets: UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
                 stack.addArrangedSubview(wrapper)
+            case let .info(text, detail, icon, identifier):
+                let row = SheetRow(action: SheetAction(text, detail: detail, icon: icon, identifier: identifier, handler: {})) { _ in }
+                row.isUserInteractionEnabled = false
+                row.accessibilityTraits = .staticText
+                stack.addArrangedSubview(row)
             case let .action(action):
                 stack.addArrangedSubview(SheetRow(action: action) { [weak self] row in
                     guard action.enabled else { return }

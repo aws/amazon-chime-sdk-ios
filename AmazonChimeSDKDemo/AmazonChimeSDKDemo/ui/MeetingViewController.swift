@@ -868,11 +868,13 @@ final class MeetingViewController: UIViewController {
         }
     }
 
-    /// Speaker routes, noise suppression and "Mute incoming audio".
+    /// The current microphone and noise suppression, speaker routes and "Mute incoming audio".
     private func openAudioOptions() {
-        var items: [SheetItem] = [.header(Str.speaker)]
-        items.append(contentsOf: DeviceMenu.speakers(model) {})
-        items.append(.separator)
+        let microphone = model.microphoneRow
+        var items: [SheetItem] = [
+            .header(Str.microphone),
+            .info(microphone.title, detail: microphone.detail, icon: Icon.mic(16), identifier: "menuMicrophoneInput"),
+        ]
         if model.hasMicrophone {
             items.append(SheetItem.action(SheetAction(Str.noiseSuppression, detail: Str.noiseSuppressionDescription, icon: Icon.audioLines(),
                                                       checked: config.bool(.noiseSuppression), keepOpen: true) { [weak self] in
@@ -880,6 +882,9 @@ final class MeetingViewController: UIViewController {
                 self.config.set(.noiseSuppression, bool: !self.config.bool(.noiseSuppression))
             }))
         }
+        items.append(.separator)
+        items.append(.header(Str.speaker))
+        items.append(contentsOf: DeviceMenu.speakers(model) {})
         items.append(SheetItem.action(SheetAction(Str.muteIncomingAudio, icon: Icon.volumeOff(), checked: model.isPlaybackMuted,
                                                   keepOpen: true) { [weak self] in
             self?.model.togglePlaybackMute()

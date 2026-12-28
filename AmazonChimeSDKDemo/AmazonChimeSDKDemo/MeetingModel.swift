@@ -578,6 +578,10 @@ final class MeetingModel: NSObject {
 
     var audioDevices: [MediaDevice] { audioVideo.listAudioDevices() }
     var activeAudioDevice: MediaDevice? { audioVideo.getActiveAudioDevice() }
+    var microphoneRow: MicrophoneRow {
+        MicrophoneRow(devices: audioDevicesOption, allowed: Permissions.micStatus == .granted && !listenOnly,
+                      input: AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? activeAudioDevice?.label)
+    }
 
     func chooseAudioDevice(_ device: MediaDevice) {
         selectedAudioDevice = device

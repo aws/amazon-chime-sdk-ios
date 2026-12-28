@@ -289,11 +289,9 @@ final class DevicePickers {
     func refresh() {
         guard let model = model else { return }
         let active = model.activeAudioDevice
-        let input = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
         let audioDevices = model.audioDevicesOption
         let notUsed = Str.notUsedByAudioDevices(audioDevices.label)
-        let micValue = micAllowed ? (input ?? active?.label ?? Str.deviceSelectionUnavailable) : Str.microphoneBlockedLabel
-        microphone.setValue(audioDevices.microphone ? micValue : notUsed, accessibilityName: Str.microphone)
+        microphone.setValue(model.microphoneRow.title, accessibilityName: Str.microphone)
         speaker.setValue(audioDevices.speaker ? (model.selectedAudioDevice?.label ?? active?.label ?? Str.deviceSelectionUnavailable)
                                               : notUsed, accessibilityName: Str.speaker)
         let current = model.videoModel.currentCamera
