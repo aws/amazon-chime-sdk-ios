@@ -3,6 +3,12 @@
 ### Changed
 * **Obj-C API Breaking Only** Every Objective-C-visible type, protocol, `NS_ENUM`, enum constant and `NSError` domain constant now carries an `AWSChime` prefix (for example `ConsoleLogger` becomes `AWSChimeConsoleLogger` and the constant `MediaErrorDomain` becomes `AWSChimeMediaErrorDomain`), so Objective-C callers must add the prefix at each reference while Swift callers need no change and no Swift name moves. `NSError` domain string values are unchanged, and the matching `AmazonChimeSDKMedia` release applies the same prefix to its own Objective-C surface.
 
+### Added
+* Added `isMultitaskingCameraAccessEnabled` (off by default) and `isMultitaskingCameraAccessSupported` to `DefaultCameraCaptureSource`, so the camera can keep running while the app is in Picture in Picture or another multitasking mode, on iOS 16 and later where the device and app support it. Use your own `DefaultCameraCaptureSource` with `startLocalVideo(source:)`.
+
+### Removed
+* **Breaking** Removed support for iOS 12 and 13. Apps building with the Amazon Chime SDK must target iOS 14 or above. iOS 14 is the minimum version supported and tested with the new WebRTC version the media library is built on.
+
 ## [0.27.4] - 2026-08-24
 
 ### Changed
