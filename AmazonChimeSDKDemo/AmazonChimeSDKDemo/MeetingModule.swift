@@ -248,7 +248,13 @@ final class MeetingModule {
     // MARK: End screens
 
     func showFailed(title: String, body: String?, error: String) {
-        let screen = StatusCardViewController(title: title, meeting: config.meeting, body: body,
+        let meeting: String
+        switch JoinInfoOverride.parse(config.string(.joinInfoOverride)) {
+        case nil: meeting = config.meeting
+        case let .success(response)?: meeting = JoinInfoOverride.meetingTitle(response)
+        case .failure?: meeting = ""
+        }
+        let screen = StatusCardViewController(title: title, meeting: meeting, body: body,
                                               error: body == nil ? error : Str.errorLabel(error))
         screen.addButton(Str.backToJoin, style: .primary) { [weak self] in
             self?.config.meeting = ""
