@@ -323,6 +323,16 @@ final class SheetRow: UIControl {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let titleWidth = titleLabel.bounds.width
+        let detailWidth = detailLabel.bounds.width
+        guard titleLabel.preferredMaxLayoutWidth != titleWidth || detailLabel.preferredMaxLayoutWidth != detailWidth else { return }
+        titleLabel.preferredMaxLayoutWidth = titleWidth
+        detailLabel.preferredMaxLayoutWidth = detailWidth
+        superview?.setNeedsLayout()
+    }
+
     override var isHighlighted: Bool { didSet { backgroundColor = isHighlighted ? Palette.surfaceHover : .clear } }
 
     func setChecked(_ checked: Bool?) {
