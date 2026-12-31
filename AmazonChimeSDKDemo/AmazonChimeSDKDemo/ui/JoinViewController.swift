@@ -11,7 +11,7 @@ import UIKit
 
 /// "Join a meeting": meeting + name fields, live lookup 400 ms after typing,
 /// the media region for a new meeting, Continue / Start meeting, the settings gear and the version tag.
-final class JoinViewController: UIViewController, UITextFieldDelegate {
+final class JoinViewController: UIViewController, UITextFieldDelegate, UIGestureRecognizerDelegate {
     private let config: DemoConfig
     var onContinue: ((_ meeting: String, _ name: String, _ region: String) -> Void)?
     var focusName = false
@@ -102,10 +102,11 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         ])
 
         titleLabel.accessibilityTraits = .header
-        // A tap outside the fields dismisses the keyboard.
+        // A tap outside the fields and buttons dismisses the keyboard.
         view.addGestureRecognizer({
             let tap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard))
             tap.cancelsTouchesInView = false
+            tap.delegate = self
             return tap
         }())
 
@@ -152,6 +153,7 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
         }
         settingsButton.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
+            self.dismissKeyboard()
             MeetingModule.shared().presentSettings(from: self)
         }, for: .touchUpInside)
         let actions = actionsRow
@@ -390,6 +392,17 @@ final class JoinViewController: UIViewController, UITextFieldDelegate {
 
     @objc private func dismissKeyboard() {
         view.endEditing(true)
+    }
+
+    // MARK: UIGestureRecognizerDelegate
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var touched = touch.view
+        while let current = touched, current !== view {
+            if current is UIControl { return false }
+            touched = current.superview
+        }
+        return true
     }
 
     /// The content can scroll above the keyboard; the focused field, and the Continue row with it when
