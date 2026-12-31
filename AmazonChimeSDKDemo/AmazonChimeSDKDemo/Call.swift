@@ -14,6 +14,8 @@ class Call {
     let uuid: UUID
     let handle: String
     let isOutgoing: Bool
+    /// Shown as a video call in the system call UI and Recents.
+    var hasVideo = true
 
     private var endCallBackgroundTaskId: UIBackgroundTaskIdentifier = .invalid
 
@@ -52,6 +54,8 @@ class Call {
     var isReadytoConfigureHandler: (() -> Void)?
     var isAudioSessionActiveHandler: (() -> Void)?
     var isEndedHandler: (() -> Void)?
+    /// CallKit refused to start or report the call (for example under Do Not Disturb).
+    var isRefusedHandler: ((Error) -> Void)?
     var isOnHoldHandler: ((Bool) -> Void)?
     var isMutedHandler: ((Bool) -> Void)?
     var isUnansweredHandler: (() -> Void)?

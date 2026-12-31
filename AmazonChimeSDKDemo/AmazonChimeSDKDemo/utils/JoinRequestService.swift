@@ -9,59 +9,22 @@
 import AmazonChimeSDK
 import Foundation
 
-class JoinRequestService: NSObject {
-    static let logger = ConsoleLogger(name: "JoiningRequestService")
-
-    static func postJoinRequest(meetingId: String,
-                                name: String,
-                                overriddenEndpoint: String,
-                                primaryExternalMeetingId: String,
-                                completion: @escaping (JoinMeetingResponse?) -> Void) {
-        var url = overriddenEndpoint.isEmpty ? AppConfiguration.url : overriddenEndpoint
-        url = url.hasSuffix("/") ? url : "\(url)/"
-        let primaryExternalMeetingIdQueryParam = primaryExternalMeetingId.isEmpty ? "" : "&primaryExternalMeetingId=\(primaryExternalMeetingId)"
-        let encodedURL = HttpUtils.encodeStrForURL(
-            str: "\(url)join?title=\(meetingId)&name=\(name)&region=\(AppConfiguration.region)\(primaryExternalMeetingIdQueryParam)"
-        )
-        HttpUtils.postRequest(url: encodedURL, jsonData: nil, logger: logger) { data, _ in
-            guard let data = data else {
-                completion(nil)
-                return
-            }
-            guard let joinMeetingResponse = self.processJson(data: data) else {
-                completion(nil)
-                return
-            }
-            completion(joinMeetingResponse)
-        }
+/// Maps the demo server's join response and the option values onto SDK configuration objects.
+enum JoinRequestService {
+    static func urlRewriter(url: String) -> String {
+        // Rewrite media URLs here if needed, e.g. url.replacingOccurrences(of: "example.com", with: "my.example.com")
+        return url
     }
 
-    private static func processJson(data: Data) -> JoinMeetingResponse? {
-        let jsonDecoder = JSONDecoder()
-        do {
-            let joinMeetingResponse = try jsonDecoder.decode(JoinMeetingResponse.self, from: data)
-            return joinMeetingResponse
-        } catch let DecodingError.dataCorrupted(context) {
-            logger.error(msg: "Data corrupted: \(context)")
-            return nil
-        } catch let DecodingError.keyNotFound(key, context) {
-            logger.error(msg: "Key '\(key)' not found: \(context.debugDescription), codingPath: \(context.codingPath)")
-            return nil
-        } catch let DecodingError.valueNotFound(value, context) {
-            logger.error(msg: "Value '\(value)' not found: \(context.debugDescription), codingPath: \(context.codingPath)")
-            return nil
-        } catch let DecodingError.typeMismatch(type, context) {
-            logger.error(msg: "Type '\(type)' mismatch: \(context.debugDescription), codingPath: \(context.codingPath)")
-            return nil
-        } catch {
-            logger.error(msg: "Other decoding error: \(error)")
-            return nil
-        }
+    static func sessionConfiguration(from response: JoinMeetingResponse) -> MeetingSessionConfiguration {
+        MeetingSessionConfiguration(createMeetingResponse: createMeetingResponse(from: response),
+                                    createAttendeeResponse: createAttendeeResponse(from: response),
+                                    urlRewriter: urlRewriter)
     }
 
-    static func getCreateMeetingResponse(from joinMeetingResponse: JoinMeetingResponse) -> CreateMeetingResponse {
-        let meeting = joinMeetingResponse.joinInfo.meeting.meeting
-        let meetingResp = CreateMeetingResponse(meeting:
+    static func createMeetingResponse(from response: JoinMeetingResponse) -> CreateMeetingResponse {
+        let meeting = response.joinInfo.meeting.meeting
+        return CreateMeetingResponse(meeting:
             Meeting(
                 externalMeetingId: meeting.externalMeetingId,
                 mediaPlacement: MediaPlacement(
@@ -80,16 +43,65 @@ class JoinRequestService: NSObject {
                 primaryMeetingId: meeting.primaryMeetingId
             )
         )
-        return meetingResp
     }
 
-    static func getCreateAttendeeResponse(from joinMeetingResponse: JoinMeetingResponse) -> CreateAttendeeResponse {
-        let attendee = joinMeetingResponse.joinInfo.attendee.attendee
-        let attendeeResp = CreateAttendeeResponse(attendee:
-            Attendee(attendeeId: attendee.attendeeId,
-                     externalUserId: attendee.externalUserId,
-                     joinToken: attendee.joinToken)
-        )
-        return attendeeResp
+    static func createAttendeeResponse(from response: JoinMeetingResponse) -> CreateAttendeeResponse {
+        let attendee = response.joinInfo.attendee.attendee
+        return CreateAttendeeResponse(attendee: Attendee(attendeeId: attendee.attendeeId,
+                                                         externalUserId: attendee.externalUserId,
+                                                         joinToken: attendee.joinToken))
+    }
+
+    static func audioMode(_ value: String) -> AudioMode {
+        switch value {
+        case "mono48k": return .mono48K
+        case "mono16k": return .mono16K
+        default: return .stereo48K
+        }
+    }
+
+    static func audioDeviceCapabilities(_ devices: AudioDevicesOption) -> AudioDeviceCapabilities {
+        switch devices {
+        case .inputAndOutput: return .inputAndOutput
+        case .outputOnly: return .outputOnly
+        case .neither: return .none
+        }
+    }
+
+    static func callKitOption(_ value: String) -> CallKitOption {
+        switch value {
+        case "incoming": return .incoming
+        case "outgoing": return .outgoing
+        default: return .disabled
+        }
+    }
+
+    static func logLevel(_ value: String) -> LogLevel {
+        switch value {
+        case "info": return .INFO
+        case "warn": return .FAULT
+        case "error": return .ERROR
+        case "off": return .OFF
+        default: return .DEBUG
+        }
+    }
+
+    /// Audio mode, audio devices, redundancy, reconnect timeout and CallKit from the options; the camera cap from the meeting's features.
+    static func audioVideoConfiguration(values: OptionValues, configuration: MeetingSessionConfiguration) -> AudioVideoConfiguration {
+        let meetingMax = configuration.meetingFeatures.videoMaxResolution
+        let videoMaxResolution: VideoResolution
+        if meetingMax == VideoResolution.videoDisabled || meetingMax == VideoResolution.videoResolutionHD
+            || meetingMax == VideoResolution.videoResolutionFHD {
+            videoMaxResolution = meetingMax
+        } else {
+            videoMaxResolution = AudioVideoConfiguration.defaultVideoMaxResolution
+        }
+        return AudioVideoConfiguration(audioMode: audioMode(values.string(.audioMode)),
+                                       audioDeviceCapabilities: audioDeviceCapabilities(AudioDevicesOption(values)),
+                                       callKitEnabled: callKitOption(values.string(.callKit)) != .disabled,
+                                       enableAudioRedundancy: !values.bool(.disableAudioRedundancy),
+                                       videoMaxResolution: videoMaxResolution,
+                                       reconnectTimeoutMs: values.number(.reconnectTimeoutMs)
+                                           ?? AudioVideoConfiguration.defaultReconnectTimeoutMs)
     }
 }

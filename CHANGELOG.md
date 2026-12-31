@@ -3,6 +3,9 @@
 ### Added
 * Added `isMultitaskingCameraAccessEnabled` (off by default) and `isMultitaskingCameraAccessSupported` to `DefaultCameraCaptureSource`, so the camera can keep running while the app is in Picture in Picture or another multitasking mode, on iOS 16 and later where the device and app support it. Use your own `DefaultCameraCaptureSource` with `startLocalVideo(source:)`.
 
+### Changed
+* [Demo] Rebuilt the Swift demo app with the browser demo's flow: a join screen that looks the meeting up as you type, a device check with camera preview, microphone test, test tone and connection check, and a meeting screen with Speaker, Gallery and Spotlight layouts, People and Chat panels, reactions, raised hands, live captions and a leave dialog. Chat and reactions interoperate with the browser demo.
+
 ### Removed
 * **Breaking** Removed support for iOS 12 and 13. Apps building with the Amazon Chime SDK must target iOS 14 or above. iOS 14 is the minimum version supported and tested with the new WebRTC version the media library is built on.
 

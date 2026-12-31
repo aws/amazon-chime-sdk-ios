@@ -14,34 +14,31 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_: UIApplication,
                      didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        window?.rootViewController = UIStoryboard(name: "LaunchScreen", bundle: nil).instantiateInitialViewController()
-        window?.makeKeyAndVisible()
-
-        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 3) {
-            self.window?.rootViewController = UIStoryboard(name: "Main", bundle: nil).instantiateInitialViewController()
-        }
+        // No storyboard: the window and every screen are built in code.
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        self.window = window
+        MeetingModule.shared().install(in: window)
+        window.makeKeyAndVisible()
         return true
     }
 
+    /// `chimesdkdemo://join?m=<meeting>&region=<region>&...` (the share link's parameters).
+    func application(_: UIApplication, open url: URL, options _: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        MeetingModule.shared().handle(url: url)
+    }
+
     func applicationWillTerminate(_ application: UIApplication) {
-        // If app is being force killed while CallKit integrated meeting is in progress,
-        // provider(_: CXProvider, perform action: CXEndCallAction) will not be called.
-        // So we need to invoke isEndedHandler() directly.
-        if let call = MeetingModule.shared().activeMeeting?.call {
-            call.isEndedHandler?()
-        } else {
-            MeetingModule.shared().endActiveMeeting {}
-        }
+        MeetingModule.shared().leaveBeforeTermination()
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
-        if let meeting = MeetingModule.shared().activeMeeting {
+        if let meeting = MeetingModule.shared().activeMeeting, MeetingModule.shared().root.current is MeetingViewController {
             meeting.isAppInBackground = true
         }
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
-        if let meeting = MeetingModule.shared().activeMeeting {
+        if let meeting = MeetingModule.shared().activeMeeting, meeting.isAppInBackground {
             meeting.isAppInBackground = false
         }
     }

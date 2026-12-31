@@ -62,14 +62,27 @@ class PostLogger: AmazonChimeSDK.Logger {
             return
         }
 
-        HttpUtils.postRequest(url: self.url, jsonData: nonNilData) { _, error in
-            if let error = error {
-                os_log("%@", type: .error, "PostLogger post request failed \(error)")
-            } else {
-                os_log("%@", type: .info, "PostLogger post request succeeded")
-                self.logEntries.removeAll()
-            }
+        guard let url = URL(string: self.url) else {
+            os_log("%@", type: .error, "PostLogger has no valid URL")
+            return
         }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = nonNilData
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            DispatchQueue.main.async {
+                if let error = error {
+                    os_log("%@", type: .error, "PostLogger post request failed \(error)")
+                } else if !(200 ... 299).contains(status) {
+                    os_log("%@", type: .error, "PostLogger post request failed with HTTP \(status)")
+                } else {
+                    os_log("%@", type: .info, "PostLogger post request succeeded")
+                    self.logEntries.removeAll()
+                }
+            }
+        }.resume()
     }
 
     private func log(level: LogLevel, msg: String) {
